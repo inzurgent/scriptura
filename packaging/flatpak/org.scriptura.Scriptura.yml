@@ -39,22 +39,34 @@ finish-args:
 
 modules:
   - name: leptonica
-    buildsystem: cmake-ninja
-    config-opts:
-      - -DCMAKE_BUILD_TYPE=Release
-      - -DBUILD_SHARED_LIBS=ON
-      - -DENABLE_OPENJPEG=OFF
+    buildsystem: simple
+    build-commands:
+      - mkdir -p _build
+      - >
+        cmake -S . -B _build -G Ninja
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_INSTALL_PREFIX=${FLATPAK_DEST}
+        -DBUILD_SHARED_LIBS=ON
+        -DENABLE_OPENJPEG=OFF
+      - cmake --build _build -j ${FLATPAK_BUILDER_N_JOBS}
+      - cmake --install _build
     sources:
       - type: archive
         url: https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz
         sha256: 3745ae3bf271a6801a2292eead83ac926e3a9bc1bf622e9cd4dd0f3786e17205
 
   - name: tesseract
-    buildsystem: cmake-ninja
-    config-opts:
-      - -DCMAKE_BUILD_TYPE=Release
-      - -DBUILD_TRAINING_TOOLS=OFF
-      - -DDISABLE_CURL=ON
+    buildsystem: simple
+    build-commands:
+      - mkdir -p _build
+      - >
+        cmake -S . -B _build -G Ninja
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_INSTALL_PREFIX=${FLATPAK_DEST}
+        -DBUILD_TRAINING_TOOLS=OFF
+        -DDISABLE_CURL=ON
+      - cmake --build _build -j ${FLATPAK_BUILDER_N_JOBS}
+      - cmake --install _build
     sources:
       - type: archive
         url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.0.tar.gz
