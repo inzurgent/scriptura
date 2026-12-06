@@ -24,26 +24,31 @@ Commit your tree first — the manifest uses the local **git** source (`branch: 
 
 ## Install on Bazzite (exact steps)
 
-1. Copy `org.scriptura.Scriptura.flatpak` onto the Bazzite machine (USB, `scp`, download from GitHub Releases / artifact).
-2. In a terminal:
+1. Get the bundle (~50 MB):
+   - Project artifact: `org.scriptura.Scriptura.flatpak` (from agent store `artifacts/`), **or**
+   - Rebuild: `./packaging/flatpak/build.sh` after cloning https://github.com/inzurgent/scriptura
+2. Copy the file onto the Bazzite machine (USB / `scp` / download).
+3. Install & run:
 
 ```bash
 flatpak install --user --bundle org.scriptura.Scriptura.flatpak
 flatpak run org.scriptura.Scriptura
 ```
 
-3. Optional: add a menu entry is automatic after install. To grant/check device access:
+4. Check scanner permissions (menu entry appears automatically after install):
 
 ```bash
 flatpak info --show-permissions org.scriptura.Scriptura
-# Expect device=all (USB scanners). To override later:
-# flatpak override --user --device=all org.scriptura.Scriptura
+# Expect devices=…;all;
+# If needed:
+flatpak override --user --device=all org.scriptura.Scriptura
 ```
 
-4. Scanner smoke (optional):
+5. Scanner smoke (optional):
 
 ```bash
 flatpak run --command=scanimage org.scriptura.Scriptura -L
+flatpak run --command=tesseract org.scriptura.Scriptura --list-langs
 ```
 
 ## Permissions (finish-args)
