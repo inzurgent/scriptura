@@ -1,0 +1,119 @@
+# Build Scriptura for Windows (NSIS installer) and attach to a GitHub Release.
+#
+# Triggers:
+#   - Push tag `windows-*` (e.g. windows-1)
+#   - workflow_dispatch (manual; optional tag name input)
+#
+# Needs: Actions → General → Workflow permissions → Read and write.
+
+name: Windows
+
+on:
+  push:
+    tags:
+      - "windows-*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/update (e.g. windows-1)"
+        required: true
+        default: "windows-1"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    name: Build Windows NSIS
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install LLVM (bindgen / mupdf-sys)
+        shell: pwsh
+        run: |
+          choco install llvm -y --no-progress
+          $llvm = "C:\Program Files\LLVM"
+          if (-not (Test-Path "$llvm\bin\libclang.dll")) {
+            throw "LLVM libclang.dll not found under $llvm"
+          }
+          "LIBCLANG_PATH=$llvm\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PATH=$llvm\bin;$env:PATH" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install frontend deps
+        run: npm ci --legacy-peer-deps
+
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Tauri (NSIS)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Unsigned; SmartScreen may warn until a cert is added.
+          TAURI_SIGNING_PRIVATE_KEY: ""
+        with:
+          tagName: ${{ steps.tag.outputs.name }}
+          releaseName: "Windows ${{ steps.tag.outputs.name }}"
+          releaseBody: |
+            ### Scriptura for Windows
+
+            Same feature set as Linux Flatpak **bazzite-16** (PDF edit, FreeText plain text, DnD open, OCR, images→PDF, annotations).
+
+            **Artifact:** NSIS installer (`Scriptura_*_x64-setup.exe`)
+
+            #### Install
+            1. Download the `-setup.exe` from Assets below.
+            2. Run the installer (WebView2 Runtime is required — Windows 10/11 usually have it).
+            3. Launch **Scriptura** from the Start menu.
+
+            #### Optional: OCR (Tesseract)
+            Install [UB Mannheim Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) and ensure `tesseract.exe` is on `PATH`.
+            Scriptura downloads eng/deu tessdata into `%LOCALAPPDATA%\scriptura\tessdata` on first OCR use.
+
+            #### Scanner
+            **WIA is not wired yet** — use **Images → PDF** for now.
+
+            Linux Flatpak remains the primary Bazzite path (`flatpak-bazzite-*` releases).
+          releaseDraft: false
+          prerelease: false
+          args: --bundles nsis
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: scriptura-windows-nsis
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

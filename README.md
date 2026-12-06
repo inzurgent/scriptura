@@ -21,7 +21,7 @@ MVP core in progress:
 - [x] File open/save dialogs, find-on-page highlights, OCR lang picker, canvas freehand
 - [x] SANE scan via `scanimage` (Linux; WIA still stub on Windows)
 - [x] Flatpak (GNOME 49) — installable `.flatpak` with Tesseract + SANE
-- [ ] Windows packaging (MSI/MSIX)
+- [x] Windows packaging (NSIS via GitHub Actions; WIA still stub)
 
 ## Flatpak / Bazzite
 
@@ -40,6 +40,18 @@ flatpak run org.scriptura.Scriptura
 ```
 
 Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatpak/README.md).
+
+## Windows
+
+NSIS installer from GitHub Releases (`windows-*` tags), built by [`.github/workflows/windows.yml`](./.github/workflows/windows.yml).
+
+```text
+https://github.com/inzurgent/scriptura/releases/tag/windows-1
+```
+
+Install: run `Scriptura_*_x64-setup.exe`. OCR needs Tesseract on `PATH` (optional). Scanner WIA is stubbed — use Images→PDF.
+
+Details: [`packaging/windows/README.md`](./packaging/windows/README.md).
 
 ## Develop
 

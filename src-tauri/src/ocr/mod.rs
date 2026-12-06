@@ -60,6 +60,13 @@ fn system_tessdata_candidates() -> Vec<PathBuf> {
         PathBuf::from("/usr/share/tessdata"),
         PathBuf::from("/usr/local/share/tessdata"),
     ]);
+    // Common Windows Tesseract (UB Mannheim) install layouts.
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        dirs.push(PathBuf::from(&pf).join("Tesseract-OCR").join("tessdata"));
+    }
+    if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
+        dirs.push(PathBuf::from(&pf86).join("Tesseract-OCR").join("tessdata"));
+    }
     dirs
 }
 
