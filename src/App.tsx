@@ -1675,6 +1675,7 @@ function App() {
       </p>
 
       <main className="canvas-pane">
+        <div className="canvas-stage">
         {render ? (
           <div
             className={`page-frame${drawMode || placeMode !== "none" ? " draw" : ""}${textBox ? " typing" : ""}`}
@@ -1765,6 +1766,7 @@ function App() {
         ) : (
           <p className="empty">{t(locale, "noDoc")}</p>
         )}
+        </div>
       </main>
     </div>
   );

@@ -282,8 +282,19 @@ button:disabled {
 
 .canvas-pane {
   flex: 1;
-  padding: 1rem 1.25rem 2rem;
+  min-height: 0;
   overflow: auto;
+  /* Stage grows with the pane so the page stays centered on resize/fullscreen. */
+}
+
+.canvas-stage {
+  box-sizing: border-box;
+  min-width: 100%;
+  min-height: 100%;
+  padding: 1rem 1.25rem 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .page-frame {
@@ -294,6 +305,7 @@ button:disabled {
   box-shadow: 0 10px 30px var(--shadow);
   max-width: 100%;
   touch-action: none;
+  flex: 0 0 auto;
 }
 
 .page-frame.draw {

@@ -174,6 +174,14 @@ fn main() -> ExitCode {
         box_hit.0
     );
     println!("insert_textbox ok (FreeText)");
+    // Appearance: /C is fill — must be white/light, not solid black.
+    scriptura_lib_smoke::assert_freetext_light_fill(
+        inserted_box.to_str().unwrap(),
+        0,
+        box_hit.6.expect("annot xref"),
+    )
+    .expect("freetext fill should be white/light");
+    println!("freetext fill light ok");
 
     let box_edited = out.join("edit-textbox.pdf");
     assert!(
@@ -540,6 +548,39 @@ mod scriptura_lib_smoke {
             out_path: out.into(),
         })
         .map_err(|e| e.to_string())
+    }
+    pub fn assert_freetext_light_fill(
+        path: &str,
+        page: u32,
+        xref: i32,
+    ) -> Result<(), String> {
+        use mupdf::color::AnnotationColor;
+        use mupdf::pdf::{PdfAnnotationType, PdfDocument};
+        let doc = PdfDocument::open(path).map_err(|e| e.to_string())?;
+        let pdf_page = doc.load_pdf_page(page as i32).map_err(|e| e.to_string())?;
+        for annot in pdf_page.annotations() {
+            if annot.xref().ok() != Some(xref) {
+                continue;
+            }
+            if !matches!(annot.r#type().ok(), Some(PdfAnnotationType::FreeText)) {
+                return Err("xref is not FreeText".into());
+            }
+            let color = annot.color().map_err(|e| e.to_string())?;
+            match color {
+                Some(AnnotationColor::Rgb { red, green, blue })
+                    if red >= 0.9 && green >= 0.9 && blue >= 0.9 =>
+                {
+                    return Ok(());
+                }
+                Some(AnnotationColor::Gray(g)) if g >= 0.9 => return Ok(()),
+                other => {
+                    return Err(format!(
+                        "FreeText /C fill should be white/light, got {other:?}"
+                    ));
+                }
+            }
+        }
+        Err(format!("FreeText xref {xref} not found"))
     }
     pub fn insert_image(
         path: &str,

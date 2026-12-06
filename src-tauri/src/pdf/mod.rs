@@ -510,6 +510,31 @@ mod engine {
         Ok(best_line.map(|(_, h)| h))
     }
 
+    /// MuPDF FreeText appearance: `/C` fills the box; DA color strokes the border *and* paints text.
+    /// So: white `/C` + black DA → white fill, black border, black text (not a solid black slab).
+    fn style_freetext_box(
+        annot: &mut mupdf::pdf::PdfAnnotation,
+        fontsize: f32,
+    ) -> Result<(), PdfError> {
+        let black = AnnotationColor::Rgb {
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+        };
+        let white = AnnotationColor::Rgb {
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+        };
+        annot
+            .set_default_appearance("Helv", fontsize, Some(black))
+            .map_err(map_err)?;
+        annot.set_border_width(1.0).map_err(map_err)?;
+        // Fill (not stroke): black here previously painted the whole box opaque black.
+        annot.set_color(white).map_err(map_err)?;
+        Ok(())
+    }
+
     fn replace_freetext_annot(
         doc: &mut PdfDocument,
         page: u32,
@@ -548,25 +573,7 @@ mod engine {
         let fs = fontsize.unwrap_or(12.0).clamp(4.0, 144.0);
         annot.set_rect(rect).map_err(map_err)?;
         annot.set_contents(replacement).map_err(map_err)?;
-        annot
-            .set_default_appearance(
-                "Helv",
-                fs,
-                Some(AnnotationColor::Rgb {
-                    red: 0.0,
-                    green: 0.0,
-                    blue: 0.0,
-                }),
-            )
-            .map_err(map_err)?;
-        annot.set_border_width(1.0).map_err(map_err)?;
-        annot
-            .set_color(AnnotationColor::Rgb {
-                red: 0.0,
-                green: 0.0,
-                blue: 0.0,
-            })
-            .map_err(map_err)?;
+        style_freetext_box(&mut annot, fs)?;
         annot.update().map_err(map_err)?;
         pdf_page.update().map_err(map_err)?;
         ensure_parent(out_path)?;
@@ -735,25 +742,7 @@ mod engine {
                 let mut annot = pdf_page
                     .add_free_text_annotation(rect, &req.text)
                     .map_err(map_err)?;
-                annot
-                    .set_default_appearance(
-                        "Helv",
-                        fontsize,
-                        Some(AnnotationColor::Rgb {
-                            red: 0.0,
-                            green: 0.0,
-                            blue: 0.0,
-                        }),
-                    )
-                    .map_err(map_err)?;
-                annot.set_border_width(1.0).map_err(map_err)?;
-                annot
-                    .set_color(AnnotationColor::Rgb {
-                        red: 0.0,
-                        green: 0.0,
-                        blue: 0.0,
-                    })
-                    .map_err(map_err)?;
+                style_freetext_box(&mut annot, fontsize)?;
                 annot.update().map_err(map_err)?;
                 pdf_page.update().map_err(map_err)?;
             }
