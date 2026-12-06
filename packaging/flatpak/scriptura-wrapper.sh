@@ -8,6 +8,7 @@
 #   Failed to initialize GTK on Plasma (XWayland not usable; Wayland was)
 # - Gtk "Failed to measure available space" for /run/media/* → host volume
 #   monitors over session-bus; use local/unix GIO + filter residual warnings
+# - bazzite-11: stdbuf cannot exec a shell function (filter_stderr) → fixed
 #
 # Strategy: keep the compositor Wayland provides. Mitigate WebKit Error 71
 # with DMABUF/NVIDIA env — do NOT strip WAYLAND_DISPLAY.
@@ -39,18 +40,15 @@ fi
 echo "scriptura-wrapper: DISPLAY=${DISPLAY-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY-} GDK_BACKEND=${GDK_BACKEND-} GIO_USE_VFS=${GIO_USE_VFS-} GIO_USE_VOLUME_MONITOR=${GIO_USE_VOLUME_MONITOR-}" >&2
 
 # Drop residual Gtk/GLib mount free-space spam if anything still probes.
-# Line-buffered so crash output is not delayed.
-filter_stderr() {
-  # BusyBox/coreutils both support -v for invert match.
-  if command -v grep >/dev/null 2>&1; then
-    grep -v -E 'Failed to measure available space|The specified location is not supported|GVFS-WARNING.*gvfsd' || true
+# Use grep directly — stdbuf cannot run a shell function by name (bazzite-11).
+# Process substitution requires bash; /bin/sh is bash on GNOME Platform.
+FILTER_RE='Failed to measure available space|The specified location is not supported|GVFS-WARNING.*gvfsd'
+if command -v grep >/dev/null 2>&1; then
+  if command -v stdbuf >/dev/null 2>&1; then
+    exec /app/bin/scriptura-bin "$@" 2> >(stdbuf -oL -eL grep -v -E "$FILTER_RE" >&2 || true)
   else
-    cat
+    exec /app/bin/scriptura-bin "$@" 2> >(grep -v -E "$FILTER_RE" >&2 || true)
   fi
-}
-
-if command -v stdbuf >/dev/null 2>&1; then
-  exec /app/bin/scriptura-bin "$@" 2> >(stdbuf -oL -eL filter_stderr >&2)
 else
-  exec /app/bin/scriptura-bin "$@" 2> >(filter_stderr >&2)
+  exec /app/bin/scriptura-bin "$@"
 fi

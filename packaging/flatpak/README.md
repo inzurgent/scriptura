@@ -12,7 +12,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## Download (Bazzite)
 
-**Current:** [`flatpak-bazzite-11`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-11)
+**Current:** [`flatpak-bazzite-12`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-12)
 
 ### Required reinstall (finish-args do not update in place)
 
@@ -20,7 +20,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-11/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-12/org.scriptura.Scriptura.flatpak
 
 # REQUIRED — clear overrides + remove old build so new finish-args apply
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
@@ -42,6 +42,7 @@ flatpak run --command=env org.scriptura.Scriptura | grep -E 'GIO_USE_|GTK_USE_PO
 On launch, stderr should show:
 `scriptura-wrapper: … GDK_BACKEND=wayland GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix`
 
+**Should not** show `stdbuf: failed to run command 'filter_stderr'` (fixed in bazzite-12).  
 **Should not** spam `Gtk-WARNING **: Failed to measure available space` for `/run/media/...`.
 
 ## Display / crash / warning history
@@ -52,7 +53,8 @@ On launch, stderr should show:
 | Blank UI / localhost refused | Missing `custom-protocol` | Embed `frontendDist` via `tauri://` |
 | `Failed to initialize GTK` (bazzite-1) | X11-only sockets | Grant Wayland + X11 |
 | `Failed to initialize GTK` (bazzite-2) | Unset `WAYLAND_DISPLAY` + forced `GDK_BACKEND=x11` | **bazzite-3**: keep Wayland; choose backend from env |
-| GVFS peer / Gtk free-space (bazzite-8–10) | `home` / GVFS volume monitors list `/run/media` | **bazzite-11**: `GIO_USE_VFS=local`, `GIO_USE_VOLUME_MONITOR=unix`, drop `org.gtk.vfs.*`, stderr filter |
+| GVFS peer / Gtk free-space (bazzite-8–10) | `home` / GVFS volume monitors list `/run/media` | **bazzite-11**: `GIO_USE_VFS=local`, `GIO_USE_VOLUME_MONITOR=unix`, drop `org.gtk.vfs.*` |
+| `stdbuf: … filter_stderr` (bazzite-11) | `stdbuf` cannot exec a shell function | **bazzite-12**: `stdbuf … grep -v -E …` directly |
 
 ## Build the `.flatpak`
 
