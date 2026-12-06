@@ -20,8 +20,26 @@ MVP core in progress:
 - [x] UI i18n **en** / **de**
 - [x] File open/save dialogs, find-on-page highlights, OCR lang picker, canvas freehand
 - [x] SANE scan via `scanimage` (Linux; WIA still stub on Windows)
-- [x] Flatpak draft manifest (`packaging/flatpak/`) — not CI-built yet
-- [ ] Flatpak production build + Windows packaging
+- [x] Flatpak (GNOME 49) — installable `.flatpak` with Tesseract + SANE
+- [ ] Windows packaging (MSI/MSIX)
+
+## Flatpak / Bazzite
+
+Build (needs `flatpak` + `flatpak-builder`; first run downloads GNOME 49 SDK):
+
+```bash
+./packaging/flatpak/build.sh
+# → packaging/flatpak/org.scriptura.Scriptura.flatpak
+```
+
+Install on **Bazzite**:
+
+```bash
+flatpak install --user --bundle org.scriptura.Scriptura.flatpak
+flatpak run org.scriptura.Scriptura
+```
+
+Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatpak/README.md).
 
 ## Develop
 

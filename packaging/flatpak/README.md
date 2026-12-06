@@ -1,38 +1,64 @@
-# Scriptura Flatpak (draft)
+# Scriptura Flatpak
 
-App ID: **`org.scriptura.Scriptura`**
+App ID: **`org.scriptura.Scriptura`**  
+Runtime: **GNOME 49** (Freedesktop 25.08)
 
-## Goals
+## What is inside
 
-- First-class on **Bazzite / Silverblue** immutable desktops
-- Lean base: app + MuPDF + Tesseract + **eng/deu** tessdata only
-- Extra OCR languages downloaded to app data (`XDG_DATA_HOME/scriptura/tessdata`)
-- SANE scanner access documented and tested on real hardware
+- Scriptura (Tauri 2 + MuPDF)
+- Tesseract 5.5 + **eng** / **deu** tessdata_fast (+ PDF config)
+- SANE backends + **scanimage** (USB scanners via `--device=all`)
 
-## Files
+## Build the `.flatpak`
 
-| File | Role |
-|------|------|
-| `org.scriptura.Scriptura.yml` | Draft manifest |
-| `org.scriptura.Scriptura.desktop` | Desktop entry |
-| `org.scriptura.Scriptura.metainfo.xml` | AppStream (draft) |
+From the repo root (needs `flatpak` + `flatpak-builder`, network for first SDK download and Cargo/npm):
 
-## Permissions (draft)
+```bash
+chmod +x packaging/flatpak/build.sh
+./packaging/flatpak/build.sh
+```
 
-- X11/Wayland, GPU (`dri`), Cups print
-- `xdg-documents` / `xdg-download`
-- Network (OCR pack download)
-- `--device=all` for SANE (narrow after Bazzite device testing)
+Output: `packaging/flatpak/org.scriptura.Scriptura.flatpak`
 
-## Build status
+Commit your tree first — the manifest uses the local **git** source (`branch: main`), so only committed files are packaged.
 
-**Not production-ready.** The module installs a placeholder binary so the manifest layout can be reviewed. Next steps:
+## Install on Bazzite (exact steps)
 
-1. Wire `flatpak-builder` Rust/Node modules (or prebuilt release artifact).
-2. Bundle `tesseract` + `eng`/`deu` traineddata under `/app/share/tessdata`.
-3. Test SANE on Bazzite with a physical scanner; tighten device permissions.
-4. AGPL corresponding-source offer in About + Flathub listing.
+1. Copy `org.scriptura.Scriptura.flatpak` onto the Bazzite machine (USB, `scp`, download from GitHub Releases / artifact).
+2. In a terminal:
+
+```bash
+flatpak install --user --bundle org.scriptura.Scriptura.flatpak
+flatpak run org.scriptura.Scriptura
+```
+
+3. Optional: add a menu entry is automatic after install. To grant/check device access:
+
+```bash
+flatpak info --show-permissions org.scriptura.Scriptura
+# Expect device=all (USB scanners). To override later:
+# flatpak override --user --device=all org.scriptura.Scriptura
+```
+
+4. Scanner smoke (optional):
+
+```bash
+flatpak run --command=scanimage org.scriptura.Scriptura -L
+```
+
+## Permissions (finish-args)
+
+| Permission | Why |
+|------------|-----|
+| Wayland / X11 / dri | GUI + GPU |
+| cups | Print |
+| network | Extra OCR packs / updates |
+| xdg-documents, download, pictures | Common PDF locations |
+| FileChooser / Documents portals | Open/Save dialogs |
+| **device=all** | SANE USB / local scanners |
+| `TESSDATA_PREFIX=/app/share/tessdata` | Bundled eng+deu |
+| `SANE_CONFIG_DIR=/app/etc/sane.d` | In-app SANE config |
 
 ## Windows note
 
-WIA remains a stub in-app; Flatpak is Linux-only. Windows MSI/MSIX is a separate packaging track.
+WIA remains a stub in-app. Flatpak is Linux-only.

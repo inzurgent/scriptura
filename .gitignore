@@ -22,6 +22,13 @@ dist-ssr
 src-tauri/target
 src-tauri/gen
 
+# Flatpak build trees / local bundles
+packaging/flatpak/.build
+packaging/flatpak/.repo
+packaging/flatpak/.flatpak-builder
+packaging/flatpak/org.scriptura.Scriptura.flatpak
+.flatpak-builder
+
 # Env
 .env
 .env.*

@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Draft AppStream metainfo — update screenshots/releases before Flathub. -->
 <component type="desktop-application">
   <id>org.scriptura.Scriptura</id>
   <name>Scriptura</name>
@@ -16,6 +15,10 @@
       view and edit base text, organize pages, create PDFs from scanners or images,
       and run searchable OCR with European language packs.
     </p>
+    <p>
+      This Flatpak bundles Tesseract (eng+deu), MuPDF, and SANE (scanimage) with
+      USB scanner device access for Bazzite and other immutable desktops.
+    </p>
   </description>
   <launchable type="desktop-id">org.scriptura.Scriptura.desktop</launchable>
   <categories>
@@ -26,7 +29,7 @@
   <releases>
     <release version="0.1.0" date="2026-12-06">
       <description>
-        <p>Draft packaging; MVP core (edit, OCR, page ops, annotations).</p>
+        <p>First installable Flatpak: PDF edit/OCR/scan, SANE device access, eng+deu OCR packs.</p>
       </description>
     </release>
   </releases>

@@ -1,61 +1,120 @@
-# Draft Flatpak manifest — Scriptura (AGPL-3.0)
-# Status: draft for Bazzite / immutable Linux; not yet CI-built.
+# Scriptura Flatpak — installable build for Bazzite / immutable Linux
 #
-# Build (when ready):
-#   flatpak-builder --user --install --force-clean build-dir packaging/flatpak/org.scriptura.Scriptura.yml
+# Prefer: ./packaging/flatpak/build.sh
+# Manual:
+#   flatpak-builder --user --force-clean --disable-rofiles-fuse \
+#     --repo=packaging/flatpak/.repo packaging/flatpak/.build \
+#     packaging/flatpak/org.scriptura.Scriptura.yml
 #
-# Notes:
-# - Keep base runtime lean; ship eng+deu tessdata only; other OCR packs → app data.
-# - Scanner: SANE needs device access; `--device=all` is broad — tighten after Bazzite test.
-# - Tauri/webkit: may need org.gnome.Platform or a custom SDK; pin versions before release.
+# Ships: Scriptura (Tauri/MuPDF), Tesseract + eng/deu tessdata, SANE/scanimage.
+# Scanner USB access: --device=all (narrow after Bazzite hardware tests).
 
 app-id: org.scriptura.Scriptura
 runtime: org.gnome.Platform
-runtime-version: '47'
+runtime-version: '49'
 sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node22
+  - org.freedesktop.Sdk.Extension.llvm21
 command: scriptura
+separate-locales: false
+
 finish-args:
   - --share=ipc
   - --socket=fallback-x11
   - --socket=wayland
   - --device=dri
-  # Documents portal for open/save
+  - --socket=cups
+  - --share=network
   - --filesystem=xdg-documents
   - --filesystem=xdg-download
-  # Printing
-  - --socket=cups
-  # Network for OCR pack downloads (tessdata_fast)
-  - --share=network
-  # Scanner access (SANE). Prefer narrowing after device testing on Bazzite.
-  - --device=all
+  - --filesystem=xdg-pictures
   - --talk-name=org.freedesktop.portal.Documents
   - --talk-name=org.freedesktop.portal.FileChooser
+  # USB / local scanners for in-sandbox SANE
+  - --device=all
   - --env=TESSDATA_PREFIX=/app/share/tessdata
+  - --env=SANE_CONFIG_DIR=/app/etc/sane.d
 
 modules:
-  - name: tesseract-runtime-note
+  - name: leptonica
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DENABLE_OPENJPEG=OFF
+    sources:
+      - type: archive
+        url: https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz
+        sha256: 3745ae3bf271a6801a2292eead83ac926e3a9bc1bf622e9cd4dd0f3786e17205
+
+  - name: tesseract
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TRAINING_TOOLS=OFF
+      - -DDISABLE_CURL=ON
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.0.tar.gz
+        sha256: f2fb34ca035b6d087a42875a35a7a5c4155fa9979c6132365b1e5a28ebc3fc11
+
+  - name: sane-backends
     buildsystem: simple
     build-commands:
+      - ./autogen.sh
+      - >
+        ./configure --prefix=${FLATPAK_DEST}
+        --disable-locking --without-systemd --without-v4l
+        --enable-pthread --with-group=scanner
+      - make -j${FLATPAK_BUILDER_N_JOBS}
+      - make install
       - |
-        echo "Bundle eng+deu traineddata into /app/share/tessdata at packaging time." > /app/share/scriptura-ocr-README.txt
-    # Real tessdata + tesseract/leptonica modules to be added when Flatpak CI exists.
+        conf="${FLATPAK_DEST}/etc/sane.d/dll.conf"
+        if [ -f "$conf" ]; then
+          sed -i 's/^#\(usb\|net\|escl\|airscan\|test\)/\1/' "$conf" || true
+          grep -q '^usb$' "$conf" || echo usb >> "$conf"
+          grep -q '^test$' "$conf" || echo test >> "$conf"
+        fi
+    sources:
+      - type: archive
+        url: https://gitlab.com/sane-project/backends/-/archive/1.3.1/backends-1.3.1.tar.gz
+        sha256: cc8796701015def1c598f97962a70d63957b9786841391cc412a606568b42b96
 
   - name: scriptura
     buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+      append-path: /usr/lib/sdk/llvm21/bin:/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm21/lib
+      env:
+        CARGO_HOME: /run/build/scriptura/cargo
+        LIBCLANG_PATH: /usr/lib/sdk/llvm21/lib
+        npm_config_cache: /run/build/scriptura/npm-cache
     build-commands:
+      - npm ci --legacy-peer-deps
+      - npm run build
+      - cargo build --manifest-path src-tauri/Cargo.toml --release --features pdf-engine
+      - install -Dm755 src-tauri/target/release/scriptura /app/bin/scriptura
+      - install -Dm644 packaging/flatpak/org.scriptura.Scriptura.desktop /app/share/applications/org.scriptura.Scriptura.desktop
+      - install -Dm644 packaging/flatpak/org.scriptura.Scriptura.metainfo.xml /app/share/metainfo/org.scriptura.Scriptura.metainfo.xml
+      - install -Dm644 src-tauri/icons/32x32.png /app/share/icons/hicolor/32x32/apps/org.scriptura.Scriptura.png
+      - install -Dm644 src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/org.scriptura.Scriptura.png
+      - install -Dm644 'src-tauri/icons/128x128@2x.png' /app/share/icons/hicolor/256x256/apps/org.scriptura.Scriptura.png
+      - install -Dm644 LICENSE /app/share/licenses/org.scriptura.Scriptura/LICENSE
+      - install -Dm644 NOTICE /app/share/licenses/org.scriptura.Scriptura/NOTICE
+      - mkdir -p /app/share/tessdata/configs
+      - install -Dm644 packaging/flatpak/tessdata/eng.traineddata /app/share/tessdata/eng.traineddata
+      - install -Dm644 packaging/flatpak/tessdata/deu.traineddata /app/share/tessdata/deu.traineddata
+      - install -Dm644 packaging/flatpak/tessdata/configs/pdf /app/share/tessdata/configs/pdf
       - |
-        echo "TODO: build Tauri release binary and install to /app/bin/scriptura"
-        echo "cargo build --release in src-tauri; npm run build for frontend."
-        mkdir -p /app/bin /app/share/applications /app/share/metainfo /app/share/icons/hicolor/128x128/apps
-        # Placeholder so flatpak-builder structure is reviewable before full build wiring.
-        printf '%s\n' '#!/bin/sh' 'echo "Scriptura Flatpak draft — binary not built in this draft"' > /app/bin/scriptura
-        chmod +x /app/bin/scriptura
-        install -Dm644 org.scriptura.Scriptura.desktop /app/share/applications/org.scriptura.Scriptura.desktop
-        install -Dm644 org.scriptura.Scriptura.metainfo.xml /app/share/metainfo/org.scriptura.Scriptura.metainfo.xml
+        if [ -f packaging/flatpak/tessdata/pdf.ttf ]; then
+          install -Dm644 packaging/flatpak/tessdata/pdf.ttf /app/share/tessdata/pdf.ttf
+        fi
     sources:
-      - type: dir
+      # Local git tree (committed files only). build.sh can rewrite to GitHub URL+commit.
+      - type: git
         path: ../..
-      - type: file
-        path: org.scriptura.Scriptura.desktop
-      - type: file
-        path: org.scriptura.Scriptura.metainfo.xml
+        branch: main

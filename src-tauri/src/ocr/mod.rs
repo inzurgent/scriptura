@@ -42,12 +42,25 @@ pub fn tessdata_dir() -> PathBuf {
 }
 
 fn system_tessdata_candidates() -> Vec<PathBuf> {
-    vec![
+    let mut dirs = Vec::new();
+    if let Ok(prefix) = std::env::var("TESSDATA_PREFIX") {
+        let p = PathBuf::from(prefix);
+        // TESSDATA_PREFIX may be the tessdata dir itself or its parent.
+        if p.ends_with("tessdata") {
+            dirs.push(p);
+        } else {
+            dirs.push(p.join("tessdata"));
+            dirs.push(p);
+        }
+    }
+    dirs.extend([
+        PathBuf::from("/app/share/tessdata"),
         PathBuf::from("/usr/share/tesseract-ocr/5/tessdata"),
         PathBuf::from("/usr/share/tesseract-ocr/4.00/tessdata"),
         PathBuf::from("/usr/share/tessdata"),
         PathBuf::from("/usr/local/share/tessdata"),
-    ]
+    ]);
+    dirs
 }
 
 fn list_traineddata(dir: &Path) -> Vec<String> {
