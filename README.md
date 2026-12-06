@@ -46,10 +46,10 @@ Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatp
 NSIS installer from GitHub Releases (`windows-*` tags), built by [`.github/workflows/windows.yml`](./.github/workflows/windows.yml).
 
 ```text
-https://github.com/inzurgent/scriptura/releases/tag/windows-1
+https://github.com/inzurgent/scriptura/releases/tag/windows-2
 ```
 
-Install: run `Scriptura_*_x64-setup.exe`. OCR needs Tesseract on `PATH` (optional). Scanner WIA is stubbed — use Images→PDF.
+Install: run `Scriptura_*_x64-setup.exe`. OCR needs Tesseract on `PATH` (optional). Scanner WIA is stubbed — use Images→PDF. Zoom: Ctrl+wheel / toolbar.
 
 Details: [`packaging/windows/README.md`](./packaging/windows/README.md).
 

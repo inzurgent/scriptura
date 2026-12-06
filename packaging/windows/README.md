@@ -5,7 +5,7 @@ Feature parity target: Linux Flatpak **bazzite-16** (main).
 
 ## Download
 
-GitHub Releases tagged `windows-*`, e.g. [`windows-1`](https://github.com/inzurgent/scriptura/releases/tag/windows-1).
+GitHub Releases tagged `windows-*`. Prefer [`windows-2`](https://github.com/inzurgent/scriptura/releases/tag/windows-2) (includes document zoom; matches Flatpak bazzite-17).
 
 Artifact: **NSIS installer** `Scriptura_<version>_x64-setup.exe`
 
