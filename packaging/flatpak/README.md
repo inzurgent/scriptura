@@ -12,23 +12,39 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## Download (Bazzite)
 
-**Current:** [`flatpak-bazzite-10`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-10)
+**Current:** [`flatpak-bazzite-11`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-11)
+
+### Required reinstall (finish-args do not update in place)
+
+`flatpak update` / reinstalling over an old user install can leave **old permissions and env**. For every new Scriptura bundle, run this full cycle:
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-10/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-11/org.scriptura.Scriptura.flatpak
 
-# Important: clear overrides left by older test builds
+# REQUIRED — clear overrides + remove old build so new finish-args apply
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
 flatpak uninstall --user -y org.scriptura.Scriptura || true
+
 flatpak install --user --bundle ./org.scriptura.Scriptura.flatpak
 flatpak run org.scriptura.Scriptura
 ```
 
-On launch, stderr should show a line like:
-`scriptura-wrapper: DISPLAY=… WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland`
+Confirm the new build:
 
-## Display / crash history
+```bash
+flatpak info --show-permissions org.scriptura.Scriptura
+# expect: GIO_USE_VFS=local, GIO_USE_VOLUME_MONITOR=unix, GTK_USE_PORTAL=1
+# expect: NO org.gtk.vfs.*, NO home, filesystems include !/run/media
+flatpak run --command=env org.scriptura.Scriptura | grep -E 'GIO_USE_|GTK_USE_PORTAL'
+```
+
+On launch, stderr should show:
+`scriptura-wrapper: … GDK_BACKEND=wayland GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix`
+
+**Should not** spam `Gtk-WARNING **: Failed to measure available space` for `/run/media/...`.
+
+## Display / crash / warning history
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
@@ -36,6 +52,7 @@ On launch, stderr should show a line like:
 | Blank UI / localhost refused | Missing `custom-protocol` | Embed `frontendDist` via `tauri://` |
 | `Failed to initialize GTK` (bazzite-1) | X11-only sockets | Grant Wayland + X11 |
 | `Failed to initialize GTK` (bazzite-2) | Unset `WAYLAND_DISPLAY` + forced `GDK_BACKEND=x11` | **bazzite-3**: keep Wayland; choose backend from env |
+| GVFS peer / Gtk free-space (bazzite-8–10) | `home` / GVFS volume monitors list `/run/media` | **bazzite-11**: `GIO_USE_VFS=local`, `GIO_USE_VOLUME_MONITOR=unix`, drop `org.gtk.vfs.*`, stderr filter |
 
 ## Build the `.flatpak`
 
@@ -55,9 +72,11 @@ Commit first — git source packages committed files only.
 | dri | GPU |
 | cups / network | Print / OCR packs |
 | xdg-documents/download/pictures/desktop | Common PDF locations (no broad `home`) |
-| `nofilesystem=/run/media` | Stop Gtk probing removable volumes |
-| `xdg-run/gvfsd` + `org.gtk.vfs.*` | GVFS peer-to-peer |
-| `GTK_USE_PORTAL=1` + FileChooser/Documents/OpenURI | Portal dialogs; quieter free-space warnings |
+| `nofilesystem=/run/media,/media,/mnt` | Deny host removable mount paths |
+| `GTK_USE_PORTAL=1` | Portal Open/Save dialogs |
+| `GIO_USE_VFS=local` | No GVFS client |
+| `GIO_USE_VOLUME_MONITOR=unix` | Ignore udisks2/GVFS remote volumes (silences `/run/media` probes) |
+| FileChooser / Documents / OpenURI portals | Open/Save (no `org.gtk.vfs.*`) |
 | **device=all** | SANE USB / local scanners |
 | WebKit / NVIDIA env vars | Avoid Error 71 (wrapper sets `GDK_BACKEND` from display) |
 

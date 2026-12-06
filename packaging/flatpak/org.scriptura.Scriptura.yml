@@ -31,15 +31,17 @@ finish-args:
   - --device=dri
   - --socket=cups
   - --share=network
-  # Prefer xdg dirs + portals over broad `home` — granting home made Gtk probe
-  # /run/media/* remotes ("Failed to measure available space") on Bazzite.
+  # Prefer xdg dirs + portals over broad `home` (home made Gtk probe /run/media).
   - --filesystem=xdg-documents
   - --filesystem=xdg-download
   - --filesystem=xdg-pictures
   - --filesystem=xdg-desktop
   - --nofilesystem=/run/media
-  - --filesystem=xdg-run/gvfsd
-  - --talk-name=org.gtk.vfs.*
+  - --nofilesystem=/media
+  - --nofilesystem=/mnt
+  # Do NOT talk to org.gtk.vfs.* / mount xdg-run/gvfsd — GVFS remote volume
+  # monitors still list host /run/media via session-bus and Gtk then warns
+  # "Failed to measure available space".
   - --talk-name=org.freedesktop.portal.Documents
   - --talk-name=org.freedesktop.portal.FileChooser
   - --talk-name=org.freedesktop.portal.OpenURI
@@ -47,8 +49,10 @@ finish-args:
   - --device=all
   - --env=TESSDATA_PREFIX=/app/share/tessdata
   - --env=SANE_CONFIG_DIR=/app/etc/sane.d
-  # Force portal file choosers so Gtk doesn't scan host volume monitors.
+  # Portal file choosers + local GIO only (hide host removable volumes).
   - --env=GTK_USE_PORTAL=1
+  - --env=GIO_USE_VFS=local
+  - --env=GIO_USE_VOLUME_MONITOR=unix
   # WebKit/NVIDIA Wayland Error 71 mitigations (wrapper also sets these).
   # Intentionally NOT setting GDK_BACKEND here — wrapper chooses from env.
   - --env=WEBKIT_DISABLE_DMABUF_RENDERER=1
