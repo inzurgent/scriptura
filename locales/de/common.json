@@ -5,6 +5,7 @@
   "dropPdf": "PDF zum Öffnen ablegen",
   "dropPdfHint": "Loslassen, um dieses PDF zu öffnen",
   "dropPdfInvalid": "Eine .pdf-Datei ablegen, um sie zu öffnen.",
+  "dropPdfInaccessible": "PDF im Sandbox nicht lesbar. Über „PDF öffnen…“ öffnen oder Build mit Host-Dateizugriff neu installieren.",
   "save": "Speichern",
   "saveAs": "Speichern unter…",
   "unsavedTitle": "Ungespeicherte Änderungen",

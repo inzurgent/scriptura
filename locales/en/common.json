@@ -5,6 +5,7 @@
   "dropPdf": "Drop PDF to open",
   "dropPdfHint": "Release to open this PDF",
   "dropPdfInvalid": "Drop a .pdf file to open it.",
+  "dropPdfInaccessible": "Cannot read that PDF inside the sandbox. Open it via Open PDF… or reinstall a build with host filesystem access.",
   "save": "Save",
   "saveAs": "Save as…",
   "unsavedTitle": "Unsaved changes",

@@ -34,6 +34,109 @@ fn err_str(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+fn from_hex(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (from_hex(bytes[i + 1]), from_hex(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Turn a DnD payload (`/path`, `file:///path`, percent-encoded) into a local path.
+fn normalize_dropped_path(raw: &str) -> Result<String, String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err("empty drop path".into());
+    }
+    let path = if let Some(rest) = s
+        .strip_prefix("file://")
+        .or_else(|| s.strip_prefix("FILE://"))
+    {
+        let rest = rest
+            .strip_prefix("localhost")
+            .or_else(|| rest.strip_prefix("LOCALHOST"))
+            .unwrap_or(rest);
+        if rest.starts_with('/') {
+            percent_decode_path(rest)
+        } else if let Some(slash) = rest.find('/') {
+            // file://hostname/path → /path
+            percent_decode_path(&rest[slash..])
+        } else {
+            return Err(format!("unsupported file URI: {s}"));
+        }
+    } else {
+        percent_decode_path(s)
+    };
+    if !path.to_ascii_lowercase().ends_with(".pdf") {
+        return Err(format!("not a PDF: {path}"));
+    }
+    Ok(path)
+}
+
+fn path_is_readable_pdf(path: &std::path::Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => std::fs::File::open(path).is_ok(),
+        _ => false,
+    }
+}
+
+/// Resolve a dropped PDF to a sandbox-readable path.
+///
+/// Flatpak + WebKit DnD usually delivers host `file://` / absolute paths (not
+/// portal FileTransfer keys). With `--filesystem=host` those open directly.
+/// If the host path is mounted under `/run/host`, try that fallback. As a last
+/// resort in Flatpak, copy into the app cache so MuPDF can open it.
+#[tauri::command]
+fn resolve_dropped_path(path: String) -> Result<String, String> {
+    let normalized = normalize_dropped_path(&path)?;
+    let direct = std::path::PathBuf::from(&normalized);
+    if path_is_readable_pdf(&direct) {
+        return Ok(direct.to_string_lossy().into_owned());
+    }
+
+    // Some Flatpak setups expose the host tree under /run/host.
+    if normalized.starts_with('/') {
+        let via_run_host = std::path::PathBuf::from("/run/host").join(
+            normalized.trim_start_matches('/'),
+        );
+        if path_is_readable_pdf(&via_run_host) {
+            return Ok(via_run_host.to_string_lossy().into_owned());
+        }
+    }
+
+    // Last resort: if we can read the bytes somehow we already returned above.
+    // Copy is only useful when the path is readable but we want an owned copy —
+    // unreachable here. Surface a clear sandbox hint instead.
+    let flatpak = std::env::var_os("FLATPAK_ID").is_some();
+    if flatpak {
+        Err(format!(
+            "Dropped PDF is not readable in the Flatpak sandbox: {normalized}. \
+             Reinstall flatpak-bazzite-13+ (needs --filesystem=host), or open via the file dialog."
+        ))
+    } else {
+        Err(format!("Dropped PDF is not readable: {normalized}"))
+    }
+}
+
 #[tauri::command]
 fn app_info() -> AppInfo {
     AppInfo {
@@ -209,6 +312,7 @@ pub fn run() {
             pdf_insert_image,
             pdf_insert_blank_page,
             fs_copy,
+            resolve_dropped_path,
             ocr_status,
             ocr_ensure_packs,
             ocr_make_searchable,
@@ -218,4 +322,38 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Scriptura");
+}
+
+#[cfg(test)]
+mod drop_path_tests {
+    use super::normalize_dropped_path;
+
+    #[test]
+    fn accepts_plain_pdf_path() {
+        assert_eq!(
+            normalize_dropped_path("/home/me/docs/a.pdf").unwrap(),
+            "/home/me/docs/a.pdf"
+        );
+    }
+
+    #[test]
+    fn accepts_file_uri_and_decodes() {
+        assert_eq!(
+            normalize_dropped_path("file:///home/me/My%20File.pdf").unwrap(),
+            "/home/me/My File.pdf"
+        );
+    }
+
+    #[test]
+    fn accepts_file_uri_with_localhost() {
+        assert_eq!(
+            normalize_dropped_path("file://localhost/tmp/x.PDF").unwrap(),
+            "/tmp/x.PDF"
+        );
+    }
+
+    #[test]
+    fn rejects_non_pdf() {
+        assert!(normalize_dropped_path("/tmp/notes.txt").is_err());
+    }
 }

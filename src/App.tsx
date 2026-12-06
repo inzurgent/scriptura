@@ -378,7 +378,14 @@ function App() {
   openPathRef.current = openPath;
 
   function pickPdfFromPaths(paths: string[]): string | null {
-    const pdf = paths.find((p) => /\.pdf$/i.test(p));
+    const pdf = paths.find((p) => {
+      const bare = p.replace(/^file:\/\/(localhost)?/i, "").split(/[?#]/)[0] ?? p;
+      try {
+        return /\.pdf$/i.test(decodeURIComponent(bare));
+      } catch {
+        return /\.pdf$/i.test(bare);
+      }
+    });
     return pdf ?? null;
   }
 
@@ -388,7 +395,17 @@ function App() {
       setStatus(t(locale, "dropPdfInvalid"));
       return;
     }
-    await openPathRef.current(pdf);
+    setBusy(true);
+    setStatus(t(locale, "working"));
+    try {
+      // Flatpak: host file:// paths need resolve (URI decode + sandbox check).
+      const resolved = await invoke<string>("resolve_dropped_path", { path: pdf });
+      await openPathRef.current(resolved);
+    } catch (e) {
+      setStatus(String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function openDialog() {

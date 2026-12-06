@@ -12,7 +12,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## Download (Bazzite)
 
-**Current:** [`flatpak-bazzite-12`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-12)
+**Current:** [`flatpak-bazzite-13`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-13)
 
 ### Required reinstall (finish-args do not update in place)
 
@@ -20,7 +20,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-12/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-13/org.scriptura.Scriptura.flatpak
 
 # REQUIRED — clear overrides + remove old build so new finish-args apply
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
@@ -34,8 +34,9 @@ Confirm the new build:
 
 ```bash
 flatpak info --show-permissions org.scriptura.Scriptura
+# expect: filesystems include host + !/run/media
 # expect: GIO_USE_VFS=local, GIO_USE_VOLUME_MONITOR=unix, GTK_USE_PORTAL=1
-# expect: NO org.gtk.vfs.*, NO home, filesystems include !/run/media
+# expect: NO org.gtk.vfs.*
 flatpak run --command=env org.scriptura.Scriptura | grep -E 'GIO_USE_|GTK_USE_PORTAL'
 ```
 
@@ -44,7 +45,7 @@ On launch, stderr should show:
 
 **Should not** show `stdbuf: failed to run command 'filter_stderr'` (fixed in bazzite-12).  
 **Should not** spam `Gtk-WARNING **: Failed to measure available space` for `/run/media/...`.  
-**New in bazzite-12:** drag-and-drop a `.pdf` onto the window to open it.
+**bazzite-13:** drag-and-drop opens PDFs (needs `--filesystem=host` — WebKit DnD gives host `file://` paths, not portal FileTransfer).
 
 ## Display / crash / warning history
 
@@ -56,6 +57,7 @@ On launch, stderr should show:
 | `Failed to initialize GTK` (bazzite-2) | Unset `WAYLAND_DISPLAY` + forced `GDK_BACKEND=x11` | **bazzite-3**: keep Wayland; choose backend from env |
 | GVFS peer / Gtk free-space (bazzite-8–10) | `home` / GVFS volume monitors list `/run/media` | **bazzite-11**: `GIO_USE_VFS=local`, `GIO_USE_VOLUME_MONITOR=unix`, drop `org.gtk.vfs.*` |
 | `stdbuf: … filter_stderr` (bazzite-11) | `stdbuf` cannot exec a shell function | **bazzite-12**: `stdbuf … grep -v -E …` directly |
+| DnD PDF does not open (bazzite-12) | WebKit/Tauri drops host `file://` paths; sandbox only had xdg-* | **bazzite-13**: `--filesystem=host` + `resolve_dropped_path` |
 
 ## Build the `.flatpak`
 
@@ -74,8 +76,9 @@ Commit first — git source packages committed files only.
 | Wayland + X11 + session-bus | GTK on Plasma Wayland; X11 fallback; D-Bus |
 | dri | GPU |
 | cups / network | Print / OCR packs |
-| xdg-documents/download/pictures/desktop | Common PDF locations (no broad `home`) |
-| `nofilesystem=/run/media,/media,/mnt` | Deny host removable mount paths |
+| **`filesystem=host`** | Drag-and-drop host paths / `file://` (WebKit does not use FileTransfer portal) |
+| xdg-documents/download/pictures/desktop | Common PDF locations (redundant with host; kept for clarity) |
+| `nofilesystem=/run/media,/media,/mnt` | Deny host removable mount paths (avoid Gtk free-space probes) |
 | `GTK_USE_PORTAL=1` | Portal Open/Save dialogs |
 | `GIO_USE_VFS=local` | No GVFS client |
 | `GIO_USE_VOLUME_MONITOR=unix` | Ignore udisks2/GVFS remote volumes (silences `/run/media` probes) |

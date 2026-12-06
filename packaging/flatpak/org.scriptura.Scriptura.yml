@@ -31,7 +31,10 @@ finish-args:
   - --device=dri
   - --socket=cups
   - --share=network
-  # Prefer xdg dirs + portals over broad `home` (home made Gtk probe /run/media).
+  # DnD from the host (Nautilus/Dolphin → WebKit/Tauri) yields host paths /
+  # file:// URIs, not portal FileTransfer keys. Grant host FS so those opens
+  # work; still deny removable-mount roots so Gtk does not probe free space.
+  - --filesystem=host
   - --filesystem=xdg-documents
   - --filesystem=xdg-download
   - --filesystem=xdg-pictures
