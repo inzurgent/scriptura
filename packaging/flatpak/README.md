@@ -5,7 +5,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## What is inside
 
-- Scriptura (Tauri 2 + MuPDF) via wrapper → `scriptura-bin`
+- Scriptura (Tauri 2 + MuPDF) via wrapper → `scriptura-bin` (production `asset://` embed; `custom-protocol`)
 - Tesseract 5.5 + **eng** / **deu** tessdata_fast (+ PDF config)
 - SANE backends + **scanimage** (USB scanners via `--device=all`)
 - Bazzite/NVIDIA/Wayland crash workarounds baked into the wrapper + finish-args

@@ -116,8 +116,18 @@ modules:
         npm_config_cache: /run/build/scriptura/npm-cache
     build-commands:
       - npm ci --legacy-peer-deps
+      # Production embed: frontendDist → asset:// (requires tauri/custom-protocol).
+      # Do not use bare `cargo build` without that feature — it keeps localhost:1420.
       - npm run build
-      - cargo build --manifest-path src-tauri/Cargo.toml --release --features pdf-engine
+      - test -f dist/index.html
+      - >
+        cargo build --manifest-path src-tauri/Cargo.toml --release
+        --features "pdf-engine,custom-protocol"
+      - |
+        if strings src-tauri/target/release/scriptura | grep -q 'localhost:1420'; then
+          echo "ERROR: release binary still embeds Vite devUrl (localhost:1420)" >&2
+          exit 1
+        fi
       - install -Dm755 src-tauri/target/release/scriptura /app/bin/scriptura-bin
       - install -Dm755 packaging/flatpak/scriptura-wrapper.sh /app/bin/scriptura
       - install -Dm644 packaging/flatpak/org.scriptura.Scriptura.desktop /app/share/applications/org.scriptura.Scriptura.desktop

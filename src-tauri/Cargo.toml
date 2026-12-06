@@ -34,8 +34,11 @@ mupdf = { version = "0.8", default-features = false, features = ["system-fonts",
 tauri-plugin-dialog = "2"
 
 [features]
-default = ["pdf-engine"]
+# custom-protocol = production asset:// embed. Without it, even `cargo build --release`
+# keeps tauri in "dev" mode and loads http://localhost:1420 (blank Flatpak UI).
+default = ["pdf-engine", "custom-protocol"]
 pdf-engine = ["dep:mupdf"]
+custom-protocol = ["tauri/custom-protocol"]
 
 [profile.release]
 codegen-units = 1
