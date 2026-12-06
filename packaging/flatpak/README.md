@@ -18,44 +18,29 @@ Tauri/WebKitGTK on Bazzite (especially NVIDIA + Wayland) often dies with:
 Gdk-Message: Error 71 (Protocol error) dispatching to Wayland display.
 ```
 
-**Fixed in current builds** by defaulting to:
+**Current builds (`flatpak-bazzite-2`+):** grant **both** Wayland and X11 sockets (needed for GTK/XWayland on Plasma). The wrapper prefers X11 when `DISPLAY` is set (unsets `WAYLAND_DISPLAY`) and keeps:
 
 | Env | Value |
 |-----|--------|
-| `GDK_BACKEND` | `x11` (XWayland) |
+| `GDK_BACKEND` | `x11` when `DISPLAY` is set |
 | `WEBKIT_DISABLE_DMABUF_RENDERER` | `1` |
 | `WEBKIT_DISABLE_COMPOSITING_MODE` | `1` |
 | `__NV_DISABLE_EXPLICIT_SYNC` | `1` |
 
-### Interim workaround (old bundle — GDK_BACKEND alone is not enough)
+Download: https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-2/org.scriptura.Scriptura.flatpak
 
-Flatpak still grants Wayland unless the socket is revoked. Use:
+### Interim workaround (old `flatpak-bazzite-1` — GTK init fail / Error 71)
 
 ```bash
-flatpak run --nosocket=wayland --socket=x11 \
+# Prefer new release. If stuck on bazzite-1:
+flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
+flatpak override --user --socket=wayland --socket=x11 \
   --env=GDK_BACKEND=x11 \
   --env=WEBKIT_DISABLE_DMABUF_RENDERER=1 \
   --env=WEBKIT_DISABLE_COMPOSITING_MODE=1 \
   org.scriptura.Scriptura
-```
-
-One-liner env-only (if you already overrode sockets):
-
-```bash
-env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET GDK_BACKEND=x11 \
-  WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
-  flatpak run --nosocket=wayland --socket=x11 org.scriptura.Scriptura
-```
-
-Persistent fix without waiting for a new bundle:
-
-```bash
-flatpak override --user --nosocket=wayland --socket=x11 \
-  --env=GDK_BACKEND=x11 \
-  --env=WEBKIT_DISABLE_DMABUF_RENDERER=1 \
-  --env=WEBKIT_DISABLE_COMPOSITING_MODE=1 \
-  org.scriptura.Scriptura
-flatpak run org.scriptura.Scriptura
+# And launch with DISPLAY preferred:
+env -u WAYLAND_DISPLAY GDK_BACKEND=x11 flatpak run org.scriptura.Scriptura
 ```
 
 ## Build the `.flatpak`
@@ -72,20 +57,20 @@ Commit first — git source packages committed files only.
 
 ## Reinstall on Bazzite
 
-1. Get the new bundle (~50 MB) from Project `artifacts/org.scriptura.Scriptura.flatpak` or rebuild.
-2. Replace the installed app:
-
 ```bash
+curl -L -o org.scriptura.Scriptura.flatpak \
+  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-2/org.scriptura.Scriptura.flatpak
+flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
 flatpak uninstall --user -y org.scriptura.Scriptura || true
-flatpak install --user --bundle org.scriptura.Scriptura.flatpak
+flatpak install --user --bundle ./org.scriptura.Scriptura.flatpak
 flatpak run org.scriptura.Scriptura
 ```
 
-3. Confirm crash workarounds are present:
+Confirm:
 
 ```bash
 flatpak info --show-permissions org.scriptura.Scriptura
-# Expect env: GDK_BACKEND=x11, WEBKIT_DISABLE_DMABUF_RENDERER=1, …
+# sockets include wayland + x11; env has WEBKIT_DISABLE_DMABUF_RENDERER=1
 ```
 
 4. Scanner check (optional):
@@ -100,8 +85,9 @@ If a USB scanner is missing: `flatpak override --user --device=all org.scriptura
 
 | Permission / env | Why |
 |------------------|-----|
-| **X11 only** (no Wayland socket) | Avoid WebKitGTK Error 71 on Bazzite/NVIDIA |
+| Wayland **and** X11 sockets | GTK init on Plasma Wayland + XWayland |
 | dri | GPU |
+| Wrapper prefers X11 when `DISPLAY` set | Avoid WebKit Error 71 |
 | cups | Print |
 | network | Extra OCR packs |
 | xdg-documents, download, pictures | Common PDF locations |
