@@ -12,11 +12,11 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## Download (Bazzite)
 
-**Current:** [`flatpak-bazzite-4`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-4)
+**Current:** [`flatpak-bazzite-5`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-5)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-4/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-5/org.scriptura.Scriptura.flatpak
 
 # Important: clear overrides left by older test builds
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
