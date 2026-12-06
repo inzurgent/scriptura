@@ -126,6 +126,53 @@ fn main() -> ExitCode {
     .expect("rotate");
     println!("rotate ok");
 
+    let inserted_text = out.join("insert-text.pdf");
+    scriptura_lib_smoke::insert_text(
+        letter.to_str().unwrap(),
+        0,
+        72.0,
+        720.0,
+        "Scriptura insert text",
+        Some(16.0),
+        inserted_text.to_str().unwrap(),
+    )
+    .expect("insert_text");
+    let itext = scriptura_lib_smoke::text(inserted_text.to_str().unwrap(), 0).expect("insert text");
+    assert!(
+        itext.contains("Scriptura insert text"),
+        "inserted text missing: {itext}"
+    );
+    println!("insert_text ok");
+
+    let inserted_img = out.join("insert-image.pdf");
+    scriptura_lib_smoke::insert_image(
+        letter.to_str().unwrap(),
+        0,
+        img1.to_str().unwrap(),
+        72.0,
+        400.0,
+        Some(180.0),
+        None,
+        inserted_img.to_str().unwrap(),
+    )
+    .expect("insert_image");
+    let _ = scriptura_lib_smoke::render(inserted_img.to_str().unwrap(), 0, 96.0)
+        .expect("render insert_image");
+    println!("insert_image ok");
+
+    let blanked = out.join("blank-page.pdf");
+    let before = scriptura_lib_smoke::page_count(pages_a.to_str().unwrap()).expect("pages_a count");
+    let after = scriptura_lib_smoke::insert_blank(
+        pages_a.to_str().unwrap(),
+        1,
+        None,
+        None,
+        blanked.to_str().unwrap(),
+    )
+    .expect("insert_blank");
+    assert_eq!(after, before + 1);
+    println!("insert_blank ok ({before}→{after})");
+
     let ocr_out = out.join("ocr.pdf");
     scriptura_lib_smoke::ensure_ocr().expect("ensure tessdata");
     scriptura_lib_smoke::ocr(
@@ -180,7 +227,7 @@ fn main() -> ExitCode {
 mod scriptura_lib_smoke {
     use scriptura_lib::pdf::{
         self, AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest,
-        PageOpsRequest,
+        InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, PageOpsRequest,
     };
     use scriptura_lib::ocr::{self, OcrRequest};
     use scriptura_lib::scan::{self, ScanJob, ScanSettings};
@@ -266,6 +313,64 @@ mod scriptura_lib_smoke {
             delete_page: None,
             move_from: None,
             move_to: None,
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn insert_text(
+        path: &str,
+        page: u32,
+        x: f32,
+        y: f32,
+        text: &str,
+        fontsize: Option<f32>,
+        out: &str,
+    ) -> Result<(), String> {
+        pdf::insert_text(&InsertTextRequest {
+            path: path.into(),
+            page,
+            x,
+            y,
+            text: text.into(),
+            fontsize,
+            out_path: out.into(),
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn insert_image(
+        path: &str,
+        page: u32,
+        image_path: &str,
+        x: f32,
+        y: f32,
+        width: Option<f32>,
+        height: Option<f32>,
+        out: &str,
+    ) -> Result<(), String> {
+        pdf::insert_image(&InsertImageRequest {
+            path: path.into(),
+            page,
+            image_path: image_path.into(),
+            x,
+            y,
+            width,
+            height,
+            out_path: out.into(),
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn insert_blank(
+        path: &str,
+        at_page: u32,
+        width: Option<f32>,
+        height: Option<f32>,
+        out: &str,
+    ) -> Result<u32, String> {
+        pdf::insert_blank_page(&InsertBlankPageRequest {
+            path: path.into(),
+            at_page,
+            width,
+            height,
+            out_path: out.into(),
         })
         .map_err(|e| e.to_string())
     }

@@ -85,6 +85,10 @@ function App() {
   const [scanPages, setScanPages] = useState(1);
   const [scanOcrAfter, setScanOcrAfter] = useState(false);
   const [drawMode, setDrawMode] = useState(false);
+  const [placeMode, setPlaceMode] = useState<"none" | "text" | "image">("none");
+  const [insertText, setInsertText] = useState("Hello");
+  const [insertFontSize, setInsertFontSize] = useState(14);
+  const [insertImagePath, setInsertImagePath] = useState("");
   const [stroke, setStroke] = useState<[number, number][]>([]);
   const [drawing, setDrawing] = useState(false);
   const [status, setStatus] = useState("");
@@ -272,7 +276,71 @@ function App() {
     return [xPx * PDF_SCALE, yPx * PDF_SCALE];
   }
 
+  async function placeAt(clientX: number, clientY: number) {
+    if (!path || placeMode === "none") return;
+    const pt = clientToPdf(clientX, clientY);
+    if (!pt) return;
+    const [x, y] = pt;
+    if (placeMode === "text") {
+      if (!insertText.trim()) {
+        setStatus(t(locale, "insertTextContent"));
+        return;
+      }
+      const out =
+        (await saveAsDialog(`${WORK}/insert-text.pdf`)) ??
+        `${WORK}/insert-text.pdf`;
+      await withWork("insert-text", async () => {
+        await invoke("pdf_insert_text", {
+          req: {
+            path,
+            page,
+            x,
+            y,
+            text: insertText,
+            fontsize: insertFontSize,
+            outPath: out,
+          },
+        });
+        setPath(out);
+        setPlaceMode("none");
+        await refresh(out, page);
+      });
+      return;
+    }
+    if (placeMode === "image") {
+      if (!insertImagePath) {
+        setStatus(t(locale, "insertImagePick"));
+        return;
+      }
+      const out =
+        (await saveAsDialog(`${WORK}/insert-image.pdf`)) ??
+        `${WORK}/insert-image.pdf`;
+      await withWork("insert-image", async () => {
+        await invoke("pdf_insert_image", {
+          req: {
+            path,
+            page,
+            imagePath: insertImagePath,
+            x,
+            y,
+            width: null,
+            height: null,
+            outPath: out,
+          },
+        });
+        setPath(out);
+        setPlaceMode("none");
+        await refresh(out, page);
+      });
+    }
+  }
+
   function onPointerDown(e: React.PointerEvent) {
+    if (placeMode !== "none") {
+      e.preventDefault();
+      placeAt(e.clientX, e.clientY).catch((err) => setStatus(String(err)));
+      return;
+    }
     if (!drawMode) return;
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
@@ -282,7 +350,7 @@ function App() {
   }
 
   function onPointerMove(e: React.PointerEvent) {
-    if (!drawMode || !drawing) return;
+    if (!drawMode || !drawing || placeMode !== "none") return;
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
     setStroke((s) => [...s, pt]);
@@ -290,6 +358,45 @@ function App() {
 
   function onPointerUp() {
     setDrawing(false);
+  }
+
+  async function pickInsertImage() {
+    const selected = await open({
+      multiple: false,
+      filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
+    });
+    if (typeof selected === "string" && selected) {
+      setInsertImagePath(selected);
+      setDrawMode(false);
+      setPlaceMode("image");
+      setStatus(t(locale, "placeHint"));
+    }
+  }
+
+  async function doInsertBlankPage() {
+    if (!path) return;
+    const out =
+      (await saveAsDialog(`${WORK}/blank-page.pdf`)) ?? `${WORK}/blank-page.pdf`;
+    const at = Math.min(page + 1, pageCount);
+    await withWork("blank-page", async () => {
+      await invoke("pdf_insert_blank_page", {
+        req: {
+          path,
+          atPage: at,
+          width: null,
+          height: null,
+          outPath: out,
+        },
+      });
+      setPath(out);
+      await refresh(out, at);
+    });
+  }
+
+  function enablePlaceText() {
+    setDrawMode(false);
+    setPlaceMode((m) => (m === "text" ? "none" : "text"));
+    setStatus(t(locale, "placeHint"));
   }
 
   async function commitFreehand() {
@@ -613,6 +720,62 @@ function App() {
         </div>
 
         <div className="tool-group">
+          <span className="tool-label">{t(locale, "insert")}</span>
+          <input
+            className="tool-input"
+            value={insertText}
+            onChange={(e) => setInsertText(e.target.value)}
+            placeholder={t(locale, "insertTextContent")}
+            aria-label={t(locale, "insertTextContent")}
+          />
+          <input
+            className="tool-pages"
+            type="number"
+            min={4}
+            max={144}
+            value={insertFontSize}
+            onChange={(e) => setInsertFontSize(Number(e.target.value) || 14)}
+            aria-label={t(locale, "insertTextSize")}
+            title={t(locale, "insertTextSize")}
+          />
+          <button
+            type="button"
+            disabled={busy || !path}
+            aria-pressed={placeMode === "text"}
+            onClick={enablePlaceText}
+          >
+            {t(locale, "insertTextMode")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !path}
+            onClick={pickInsertImage}
+          >
+            {t(locale, "insertImagePick")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !path || !insertImagePath}
+            aria-pressed={placeMode === "image"}
+            onClick={() => {
+              setDrawMode(false);
+              setPlaceMode((m) => (m === "image" ? "none" : "image"));
+              setStatus(t(locale, "placeHint"));
+            }}
+            title={insertImagePath || t(locale, "insertImage")}
+          >
+            {t(locale, "insertImageMode")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !path}
+            onClick={doInsertBlankPage}
+          >
+            {t(locale, "insertBlankPage")}
+          </button>
+        </div>
+
+        <div className="tool-group">
           <span className="tool-label">{t(locale, "editText")}</span>
           <button type="button" disabled={busy || !path} onClick={doHighlight}>
             {t(locale, "highlight")}
@@ -624,7 +787,10 @@ function App() {
             <input
               type="checkbox"
               checked={drawMode}
-              onChange={(e) => setDrawMode(e.target.checked)}
+              onChange={(e) => {
+                setDrawMode(e.target.checked);
+                if (e.target.checked) setPlaceMode("none");
+              }}
               disabled={!path}
             />
             {t(locale, "freehandMode")}
@@ -736,7 +902,7 @@ function App() {
       <main className="canvas-pane">
         {render ? (
           <div
-            className={`page-frame${drawMode ? " draw" : ""}`}
+            className={`page-frame${drawMode || placeMode !== "none" ? " draw" : ""}`}
             ref={frameRef}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}

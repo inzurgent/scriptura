@@ -72,6 +72,44 @@ pub struct PageOpsRequest {
     pub move_to: Option<u32>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InsertTextRequest {
+    pub path: String,
+    pub page: u32,
+    pub x: f32,
+    pub y: f32,
+    pub text: String,
+    pub fontsize: Option<f32>,
+    pub out_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InsertImageRequest {
+    pub path: String,
+    pub page: u32,
+    pub image_path: String,
+    pub x: f32,
+    pub y: f32,
+    /// Destination width in PDF points. If omitted with height, preserve aspect from a default max edge.
+    pub width: Option<f32>,
+    /// Destination height in PDF points.
+    pub height: Option<f32>,
+    pub out_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InsertBlankPageRequest {
+    pub path: String,
+    /// Insert before this 0-based index. Use `page_count` to append.
+    pub at_page: u32,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub out_path: String,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PdfError {
     #[error("PDF engine feature not enabled")]
@@ -316,6 +354,94 @@ mod engine {
         doc.save(&req.out_path).map_err(map_err)
     }
 
+    pub fn insert_text(req: &InsertTextRequest) -> Result<(), PdfError> {
+        if req.text.trim().is_empty() {
+            return Err(PdfError::Message("text must not be empty".into()));
+        }
+        let mut doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let mut pdf_page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let fontsize = req.fontsize.unwrap_or(12.0).clamp(4.0, 144.0);
+        let mut shape = Shape::new(&mut pdf_page).map_err(map_err)?;
+        let opts = TextOptions {
+            fontsize,
+            ..Default::default()
+        };
+        shape
+            .insert_text(Point::new(req.x, req.y), &req.text, &opts)
+            .map_err(map_err)?;
+        shape.commit(&mut doc, true).map_err(map_err)?;
+        ensure_parent(&req.out_path)?;
+        doc.save(&req.out_path).map_err(map_err)
+    }
+
+    pub fn insert_image(req: &InsertImageRequest) -> Result<(), PdfError> {
+        let mut doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let image = Image::from_file(&req.image_path).map_err(map_err)?;
+        let iw = image.width() as f32;
+        let ih = image.height() as f32;
+        if iw <= 0.0 || ih <= 0.0 {
+            return Err(PdfError::Message("image has empty dimensions".into()));
+        }
+        let (w, h) = match (req.width, req.height) {
+            (Some(w), Some(h)) if w > 0.0 && h > 0.0 => (w, h),
+            (Some(w), None) if w > 0.0 => (w, w * ih / iw),
+            (None, Some(h)) if h > 0.0 => (h * iw / ih, h),
+            _ => {
+                // Default: fit longest edge into 240pt while keeping aspect.
+                let max_edge = 240.0_f32;
+                if iw >= ih {
+                    (max_edge, max_edge * ih / iw)
+                } else {
+                    (max_edge * iw / ih, max_edge)
+                }
+            }
+        };
+        let rect = Rect::new(req.x, req.y, req.x + w, req.y + h);
+        let mut page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        page.insert_image(
+            &mut doc,
+            rect,
+            PageImageSource::Image(&image),
+            InsertImageOptions::default(),
+        )
+        .map_err(map_err)?;
+        ensure_parent(&req.out_path)?;
+        doc.save(&req.out_path).map_err(map_err)
+    }
+
+    pub fn insert_blank_page(req: &InsertBlankPageRequest) -> Result<u32, PdfError> {
+        let mut doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let count = doc.page_count().map_err(map_err)? as u32;
+        let at = req.at_page.min(count);
+        let (w, h) = match (req.width, req.height) {
+            (Some(w), Some(h)) if w > 0.0 && h > 0.0 => (w, h),
+            _ => {
+                // Prefer size of the page we're inserting before; else last page; else US Letter.
+                let ref_idx = if count == 0 {
+                    None
+                } else if at < count {
+                    Some(at as i32)
+                } else {
+                    Some((count - 1) as i32)
+                };
+                if let Some(idx) = ref_idx {
+                    let page = doc.load_pdf_page(idx).map_err(map_err)?;
+                    let b = page.bounds().map_err(map_err)?;
+                    ((b.x1 - b.x0).abs().max(1.0), (b.y1 - b.y0).abs().max(1.0))
+                } else {
+                    (612.0, 792.0)
+                }
+            }
+        };
+        let _ = doc
+            .new_page_at(at as i32, Size::new(w, h))
+            .map_err(map_err)?;
+        let n = doc.page_count().map_err(map_err)? as u32;
+        ensure_parent(&req.out_path)?;
+        doc.save(&req.out_path).map_err(map_err)?;
+        Ok(n)
+    }
+
     pub fn render_page_to_png_file(path: &str, page: u32, dpi: f32, out_png: &Path) -> Result<(), PdfError> {
         let rendered = render_page(path, page, dpi)?;
         let bytes = B64
@@ -372,6 +498,15 @@ mod stubs {
         Err(PdfError::EngineDisabled)
     }
     pub fn annotate_ink(_: &AnnotInkRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn insert_text(_: &InsertTextRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn insert_image(_: &InsertImageRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn insert_blank_page(_: &InsertBlankPageRequest) -> Result<u32, PdfError> {
         Err(PdfError::EngineDisabled)
     }
 }

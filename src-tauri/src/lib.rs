@@ -4,8 +4,9 @@ pub mod scan;
 
 use ocr::{OcrRequest, TessdataStatus};
 use pdf::{
-    AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest, PageOpsRequest,
-    PageRender, SearchHit,
+    AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest,
+    InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, PageOpsRequest, PageRender,
+    SearchHit,
 };
 use scan::{ScanBackendInfo, ScanDevice, ScanJob};
 use serde::Serialize;
@@ -105,6 +106,21 @@ fn pdf_annotate_ink(req: AnnotInkRequest) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn pdf_insert_text(req: InsertTextRequest) -> Result<(), String> {
+    pdf::insert_text(&req).map_err(err_str)
+}
+
+#[tauri::command]
+fn pdf_insert_image(req: InsertImageRequest) -> Result<(), String> {
+    pdf::insert_image(&req).map_err(err_str)
+}
+
+#[tauri::command]
+fn pdf_insert_blank_page(req: InsertBlankPageRequest) -> Result<u32, String> {
+    pdf::insert_blank_page(&req).map_err(err_str)
+}
+
+#[tauri::command]
 fn ocr_status() -> TessdataStatus {
     ocr::tessdata_status()
 }
@@ -152,6 +168,9 @@ pub fn run() {
             pdf_annotate_highlight,
             pdf_annotate_note,
             pdf_annotate_ink,
+            pdf_insert_text,
+            pdf_insert_image,
+            pdf_insert_blank_page,
             ocr_status,
             ocr_ensure_packs,
             ocr_make_searchable,
