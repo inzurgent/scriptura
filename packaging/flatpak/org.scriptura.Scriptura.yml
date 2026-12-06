@@ -123,11 +123,20 @@ modules:
       - >
         cargo build --manifest-path src-tauri/Cargo.toml --release
         --features "pdf-engine,custom-protocol"
+      # Config JSON still contains the literal "http://localhost:1420" (devUrl field).
+      # Production must embed Vite assets and the tauri:// custom protocol.
       - |
-        if strings src-tauri/target/release/scriptura | grep -q 'localhost:1420'; then
-          echo "ERROR: release binary still embeds Vite devUrl (localhost:1420)" >&2
+        bin=src-tauri/target/release/scriptura
+        js=$(basename "$(ls dist/assets/index-*.js | head -1)")
+        if ! grep -a -F -q "$js" "$bin"; then
+          echo "ERROR: Vite JS $js not embedded in release binary" >&2
           exit 1
         fi
+        if ! grep -a -F -q 'tauri://localhost' "$bin"; then
+          echo "ERROR: tauri://localhost custom protocol missing — enable custom-protocol" >&2
+          exit 1
+        fi
+        echo "OK: embedded $js + tauri://localhost"
       - install -Dm755 src-tauri/target/release/scriptura /app/bin/scriptura-bin
       - install -Dm755 packaging/flatpak/scriptura-wrapper.sh /app/bin/scriptura
       - install -Dm644 packaging/flatpak/org.scriptura.Scriptura.desktop /app/share/applications/org.scriptura.Scriptura.desktop
