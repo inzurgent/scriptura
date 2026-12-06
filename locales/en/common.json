@@ -16,6 +16,8 @@
   "themeLight": "Light",
   "themeDark": "Dark",
   "themeSystem": "System default",
+  "settings": "Settings",
+  "reload": "Reload",
   "aboutLicense": "Licensed under AGPL-3.0",
   "page": "Page",
   "findReplace": "Find & replace",

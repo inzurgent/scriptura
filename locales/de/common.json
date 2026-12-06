@@ -16,6 +16,8 @@
   "themeLight": "Hell",
   "themeDark": "Dunkel",
   "themeSystem": "Systemstandard",
+  "settings": "Einstellungen",
+  "reload": "Neu laden",
   "aboutLicense": "Lizenziert unter AGPL-3.0",
   "page": "Seite",
   "findReplace": "Suchen & ersetzen",

@@ -89,7 +89,9 @@ function App() {
   const [drawing, setDrawing] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const settingsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     invoke<AppInfo>("app_info").then(setInfo).catch(console.error);
@@ -105,6 +107,24 @@ function App() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, [themePref]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onDoc = (ev: MouseEvent) => {
+      if (!settingsRef.current?.contains(ev.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setSettingsOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [settingsOpen]);
 
   async function refreshScanners() {
     try {
@@ -328,6 +348,12 @@ function App() {
     });
   }
 
+  async function ensureOcr() {
+    await withWork("ocr-packs", async () => {
+      await invoke("ocr_ensure_packs");
+    });
+  }
+
   async function doOcr() {
     if (!path) return;
     const out = (await saveAsDialog(`${WORK}/ocr.pdf`)) ?? `${WORK}/ocr.pdf`;
@@ -438,63 +464,14 @@ function App() {
     : "";
 
   return (
-    <div className="layout">
-      <aside className="sidebar">
-        <p className="brand">{t(locale, "appName")}</p>
-        <p className="tagline">{t(locale, "tagline")}</p>
-        <p className="license">
-          {info
-            ? `${info.name} ${info.version} · ${t(locale, "aboutLicense")}`
-            : t(locale, "aboutLicense")}
-        </p>
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand-block">
+          <p className="brand">{t(locale, "appName")}</p>
+          <p className="tagline">{t(locale, "tagline")}</p>
+        </div>
 
-        <label className="field">
-          {t(locale, "language")}
-          <select
-            value={locale}
-            onChange={(e) => setLocale(e.target.value as Locale)}
-          >
-            {availableLocales().map((code) => (
-              <option key={code} value={code}>
-                {code}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="field">
-          {t(locale, "theme")}
-          <select
-            value={themePref}
-            onChange={(e) => setThemePref(e.target.value as ThemePreference)}
-          >
-            <option value="light">{t(locale, "themeLight")}</option>
-            <option value="dark">{t(locale, "themeDark")}</option>
-            <option value="system">{t(locale, "themeSystem")}</option>
-          </select>
-        </label>
-
-        <label className="field">
-          {t(locale, "fixtures")}
-          <select
-            defaultValue=""
-            disabled={busy}
-            onChange={(e) => {
-              if (e.target.value) openPath(e.target.value);
-            }}
-          >
-            <option value="" disabled>
-              —
-            </option>
-            {FIXTURES.map((f) => (
-              <option key={f.path} value={f.path}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="btn-row">
+        <div className="topbar-file">
           <button type="button" disabled={busy} onClick={openDialog}>
             {t(locale, "open")}
           </button>
@@ -503,164 +480,13 @@ function App() {
             disabled={busy || !path}
             onClick={() => path && openPath(path)}
           >
-            Reload
+            {t(locale, "reload")}
           </button>
+          <p className="path-hint" title={path}>
+            {path || "—"}
+          </p>
         </div>
 
-        <p className="path-hint" title={path}>
-          {path || "—"}
-        </p>
-
-        <h2>{t(locale, "findReplace")}</h2>
-        <label className="field">
-          {t(locale, "needle")}
-          <input value={needle} onChange={(e) => setNeedle(e.target.value)} />
-        </label>
-        <label className="field">
-          {t(locale, "replacement")}
-          <input
-            value={replacement}
-            onChange={(e) => setReplacement(e.target.value)}
-          />
-        </label>
-        <div className="btn-row">
-          <button type="button" disabled={busy || !path} onClick={doFind}>
-            {t(locale, "find")}
-          </button>
-          <button type="button" disabled={busy || !path} onClick={applyEdit}>
-            {t(locale, "applyEdit")}
-          </button>
-        </div>
-        <div className="btn-row">
-          <button type="button" disabled={busy || !path} onClick={doHighlight}>
-            {t(locale, "highlight")}
-          </button>
-          <button type="button" disabled={busy || !path} onClick={doNote}>
-            {t(locale, "stickyNote")}
-          </button>
-        </div>
-
-        <h2>{t(locale, "freehand")}</h2>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={drawMode}
-            onChange={(e) => setDrawMode(e.target.checked)}
-            disabled={!path}
-          />
-          {t(locale, "freehandMode")}
-        </label>
-        <div className="btn-row">
-          <button
-            type="button"
-            disabled={busy || stroke.length < 2}
-            onClick={commitFreehand}
-          >
-            {t(locale, "freehandCommit")}
-          </button>
-          <button
-            type="button"
-            disabled={!stroke.length}
-            onClick={() => setStroke([])}
-          >
-            {t(locale, "freehandClear")}
-          </button>
-        </div>
-
-        <div className="btn-row">
-          <button type="button" disabled={busy || !path} onClick={doRotate}>
-            {t(locale, "rotate")}
-          </button>
-          <button
-            type="button"
-            disabled={busy || !path || pageCount < 2}
-            onClick={doDelete}
-          >
-            {t(locale, "deletePage")}
-          </button>
-        </div>
-
-        <label className="field">
-          {t(locale, "ocrLang")}
-          <select
-            value={ocrLang}
-            onChange={(e) => setOcrLang(e.target.value)}
-          >
-            {OCR_LANG_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="btn-row">
-          <button type="button" disabled={busy || !path} onClick={doOcr}>
-            {t(locale, "ocr")}
-          </button>
-          <button type="button" disabled={busy} onClick={doImagesToPdf}>
-            {t(locale, "scan")}
-          </button>
-        </div>
-
-        <h2>{t(locale, "scanHardware")}</h2>
-        <label className="field">
-          {t(locale, "scanDevice")}
-          <select
-            value={scanDeviceId}
-            onChange={(e) => setScanDeviceId(e.target.value)}
-          >
-            {scanDevices.length === 0 ? (
-              <option value="">—</option>
-            ) : (
-              scanDevices.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.label} ({d.id})
-                </option>
-              ))
-            )}
-          </select>
-        </label>
-        <label className="field">
-          {t(locale, "scanPages")}
-          <input
-            type="number"
-            min={1}
-            max={20}
-            value={scanPages}
-            onChange={(e) => setScanPages(Number(e.target.value) || 1)}
-          />
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={scanOcrAfter}
-            onChange={(e) => setScanOcrAfter(e.target.checked)}
-          />
-          {t(locale, "scanOcrAfter")}
-        </label>
-        <div className="btn-row">
-          <button type="button" disabled={busy} onClick={refreshScanners}>
-            {t(locale, "scanRefresh")}
-          </button>
-          <button
-            type="button"
-            disabled={busy || !scanDeviceId}
-            onClick={doHardwareScan}
-          >
-            {t(locale, "scanHardware")}
-          </button>
-        </div>
-
-        <button type="button" disabled={busy || !path} onClick={doMerge}>
-          {t(locale, "merge")}
-        </button>
-
-        <p className="status" role="status">
-          <strong>{t(locale, "status")}:</strong> {status || "—"}
-        </p>
-      </aside>
-
-      <main className="canvas-pane">
         <div className="pager">
           <button
             type="button"
@@ -680,6 +506,234 @@ function App() {
             {t(locale, "next")}
           </button>
         </div>
+
+        <div className="settings" ref={settingsRef}>
+          <button
+            type="button"
+            className="settings-toggle"
+            aria-expanded={settingsOpen}
+            aria-haspopup="menu"
+            onClick={() => setSettingsOpen((o) => !o)}
+          >
+            {t(locale, "settings")}
+          </button>
+          {settingsOpen ? (
+            <div className="settings-menu" role="menu">
+              <label className="field">
+                {t(locale, "language")}
+                <select
+                  value={locale}
+                  onChange={(e) => setLocale(e.target.value as Locale)}
+                >
+                  {availableLocales().map((code) => (
+                    <option key={code} value={code}>
+                      {code}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                {t(locale, "theme")}
+                <select
+                  value={themePref}
+                  onChange={(e) =>
+                    setThemePref(e.target.value as ThemePreference)
+                  }
+                >
+                  <option value="light">{t(locale, "themeLight")}</option>
+                  <option value="dark">{t(locale, "themeDark")}</option>
+                  <option value="system">{t(locale, "themeSystem")}</option>
+                </select>
+              </label>
+              <label className="field">
+                {t(locale, "fixtures")}
+                <select
+                  defaultValue=""
+                  disabled={busy}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      openPath(e.target.value);
+                      setSettingsOpen(false);
+                    }
+                  }}
+                >
+                  <option value="" disabled>
+                    —
+                  </option>
+                  {FIXTURES.map((f) => (
+                    <option key={f.path} value={f.path}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  ensureOcr();
+                  setSettingsOpen(false);
+                }}
+              >
+                {t(locale, "ensureOcr")}
+              </button>
+              <p className="license">
+                {info
+                  ? `${info.name} ${info.version} · ${t(locale, "aboutLicense")}`
+                  : t(locale, "aboutLicense")}
+              </p>
+            </div>
+          ) : null}
+        </div>
+      </header>
+
+      <div className="toolbar" role="toolbar" aria-label="tools">
+        <div className="tool-group">
+          <span className="tool-label">{t(locale, "findReplace")}</span>
+          <input
+            className="tool-input"
+            value={needle}
+            onChange={(e) => setNeedle(e.target.value)}
+            placeholder={t(locale, "needle")}
+            aria-label={t(locale, "needle")}
+          />
+          <input
+            className="tool-input"
+            value={replacement}
+            onChange={(e) => setReplacement(e.target.value)}
+            placeholder={t(locale, "replacement")}
+            aria-label={t(locale, "replacement")}
+          />
+          <button type="button" disabled={busy || !path} onClick={doFind}>
+            {t(locale, "find")}
+          </button>
+          <button type="button" disabled={busy || !path} onClick={applyEdit}>
+            {t(locale, "applyEdit")}
+          </button>
+        </div>
+
+        <div className="tool-group">
+          <span className="tool-label">{t(locale, "editText")}</span>
+          <button type="button" disabled={busy || !path} onClick={doHighlight}>
+            {t(locale, "highlight")}
+          </button>
+          <button type="button" disabled={busy || !path} onClick={doNote}>
+            {t(locale, "stickyNote")}
+          </button>
+          <label className="check tool-check">
+            <input
+              type="checkbox"
+              checked={drawMode}
+              onChange={(e) => setDrawMode(e.target.checked)}
+              disabled={!path}
+            />
+            {t(locale, "freehandMode")}
+          </label>
+          <button
+            type="button"
+            disabled={busy || stroke.length < 2}
+            onClick={commitFreehand}
+          >
+            {t(locale, "freehandCommit")}
+          </button>
+          <button
+            type="button"
+            disabled={!stroke.length}
+            onClick={() => setStroke([])}
+          >
+            {t(locale, "freehandClear")}
+          </button>
+          <button type="button" disabled={busy || !path} onClick={doRotate}>
+            {t(locale, "rotate")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !path || pageCount < 2}
+            onClick={doDelete}
+          >
+            {t(locale, "deletePage")}
+          </button>
+          <button type="button" disabled={busy || !path} onClick={doMerge}>
+            {t(locale, "merge")}
+          </button>
+        </div>
+
+        <div className="tool-group">
+          <span className="tool-label">{t(locale, "ocr")}</span>
+          <select
+            className="tool-select"
+            value={ocrLang}
+            onChange={(e) => setOcrLang(e.target.value)}
+            aria-label={t(locale, "ocrLang")}
+          >
+            {OCR_LANG_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <button type="button" disabled={busy || !path} onClick={doOcr}>
+            {t(locale, "ocr")}
+          </button>
+          <button type="button" disabled={busy} onClick={doImagesToPdf}>
+            {t(locale, "scan")}
+          </button>
+        </div>
+
+        <div className="tool-group">
+          <span className="tool-label">{t(locale, "scanHardware")}</span>
+          <select
+            className="tool-select"
+            value={scanDeviceId}
+            onChange={(e) => setScanDeviceId(e.target.value)}
+            aria-label={t(locale, "scanDevice")}
+          >
+            {scanDevices.length === 0 ? (
+              <option value="">—</option>
+            ) : (
+              scanDevices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.label}
+                </option>
+              ))
+            )}
+          </select>
+          <input
+            className="tool-pages"
+            type="number"
+            min={1}
+            max={20}
+            value={scanPages}
+            onChange={(e) => setScanPages(Number(e.target.value) || 1)}
+            aria-label={t(locale, "scanPages")}
+            title={t(locale, "scanPages")}
+          />
+          <label className="check tool-check">
+            <input
+              type="checkbox"
+              checked={scanOcrAfter}
+              onChange={(e) => setScanOcrAfter(e.target.checked)}
+            />
+            {t(locale, "scanOcrAfter")}
+          </label>
+          <button type="button" disabled={busy} onClick={refreshScanners}>
+            {t(locale, "scanRefresh")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !scanDeviceId}
+            onClick={doHardwareScan}
+          >
+            {t(locale, "scanHardware")}
+          </button>
+        </div>
+      </div>
+
+      <p className="status" role="status">
+        <strong>{t(locale, "status")}:</strong> {status || "—"}
+      </p>
+
+      <main className="canvas-pane">
         {render ? (
           <div
             className={`page-frame${drawMode ? " draw" : ""}`}
@@ -697,7 +751,10 @@ function App() {
               src={`data:image/png;base64,${render.pngBase64}`}
               draggable={false}
             />
-            <svg className="overlay" viewBox={`0 0 ${render.width} ${render.height}`}>
+            <svg
+              className="overlay"
+              viewBox={`0 0 ${render.width} ${render.height}`}
+            >
               {findHits.map((h, i) => (
                 <rect
                   key={i}
