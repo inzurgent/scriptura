@@ -1,0 +1,15 @@
+[Desktop Entry]
+Name=Scriptura
+GenericName=PDF Editor
+GenericName[de]=PDF-Editor
+Comment=Open-source PDF editor for Linux & Windows
+Comment[de]=Open-Source-PDF-Editor für Linux & Windows
+Exec=scriptura
+Icon=org.scriptura.Scriptura
+Terminal=false
+Type=Application
+Categories=Office;Graphics;Viewer;
+MimeType=application/pdf;
+Keywords=PDF;OCR;Scan;Editor;
+Keywords[de]=PDF;OCR;Scan;Editor;
+StartupWMClass=scriptura

@@ -1,0 +1,61 @@
+# Draft Flatpak manifest — Scriptura (AGPL-3.0)
+# Status: draft for Bazzite / immutable Linux; not yet CI-built.
+#
+# Build (when ready):
+#   flatpak-builder --user --install --force-clean build-dir packaging/flatpak/org.scriptura.Scriptura.yml
+#
+# Notes:
+# - Keep base runtime lean; ship eng+deu tessdata only; other OCR packs → app data.
+# - Scanner: SANE needs device access; `--device=all` is broad — tighten after Bazzite test.
+# - Tauri/webkit: may need org.gnome.Platform or a custom SDK; pin versions before release.
+
+app-id: org.scriptura.Scriptura
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: scriptura
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # Documents portal for open/save
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
+  # Printing
+  - --socket=cups
+  # Network for OCR pack downloads (tessdata_fast)
+  - --share=network
+  # Scanner access (SANE). Prefer narrowing after device testing on Bazzite.
+  - --device=all
+  - --talk-name=org.freedesktop.portal.Documents
+  - --talk-name=org.freedesktop.portal.FileChooser
+  - --env=TESSDATA_PREFIX=/app/share/tessdata
+
+modules:
+  - name: tesseract-runtime-note
+    buildsystem: simple
+    build-commands:
+      - |
+        echo "Bundle eng+deu traineddata into /app/share/tessdata at packaging time." > /app/share/scriptura-ocr-README.txt
+    # Real tessdata + tesseract/leptonica modules to be added when Flatpak CI exists.
+
+  - name: scriptura
+    buildsystem: simple
+    build-commands:
+      - |
+        echo "TODO: build Tauri release binary and install to /app/bin/scriptura"
+        echo "cargo build --release in src-tauri; npm run build for frontend."
+        mkdir -p /app/bin /app/share/applications /app/share/metainfo /app/share/icons/hicolor/128x128/apps
+        # Placeholder so flatpak-builder structure is reviewable before full build wiring.
+        printf '%s\n' '#!/bin/sh' 'echo "Scriptura Flatpak draft — binary not built in this draft"' > /app/bin/scriptura
+        chmod +x /app/bin/scriptura
+        install -Dm644 org.scriptura.Scriptura.desktop /app/share/applications/org.scriptura.Scriptura.desktop
+        install -Dm644 org.scriptura.Scriptura.metainfo.xml /app/share/metainfo/org.scriptura.Scriptura.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..
+      - type: file
+        path: org.scriptura.Scriptura.desktop
+      - type: file
+        path: org.scriptura.Scriptura.metainfo.xml

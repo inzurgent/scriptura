@@ -4,7 +4,7 @@
 
 Fast viewing, **real base-content text editing**, page organize, **images→PDF / scan-to-PDF**, **searchable OCR** (Tesseract), and core annotations — aiming at PDF-XChange usefulness without Wine or commercial SDKs.
 
-**Stack:** Tauri 2 + Rust core + **MuPDF** (AGPL) + **Tesseract** (external process) + SANE/WIA (scan stubbed until device tests).
+**Stack:** Tauri 2 + Rust core + **MuPDF** (AGPL) + **Tesseract** (external process) + **SANE** (`scanimage`) / WIA stub.
 
 **Repository:** https://github.com/inzurgent/scriptura
 
@@ -19,8 +19,9 @@ MVP core in progress:
 - [x] Annotations: highlight, sticky note, freehand ink
 - [x] UI i18n **en** / **de**
 - [x] File open/save dialogs, find-on-page highlights, OCR lang picker, canvas freehand
-- [ ] Hardware SANE/WIA scan
-- [ ] Flatpak + Windows packaging
+- [x] SANE scan via `scanimage` (Linux; WIA still stub on Windows)
+- [x] Flatpak draft manifest (`packaging/flatpak/`) — not CI-built yet
+- [ ] Flatpak production build + Windows packaging
 
 ## Develop
 

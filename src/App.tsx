@@ -32,6 +32,12 @@ type SearchHit = {
   y1: number;
 };
 
+type ScanDevice = {
+  id: string;
+  label: string;
+  backend: string;
+};
+
 const FIXTURE_ROOT =
   "/cursor/stores/bc-f11e245c-ab73-44fc-b89b-d4b702573edd/docs/fixtures";
 
@@ -66,6 +72,10 @@ function App() {
   const [replacement, setReplacement] = useState("exactly what he believes");
   const [findHits, setFindHits] = useState<SearchHit[]>([]);
   const [ocrLang, setOcrLang] = useState("eng");
+  const [scanDevices, setScanDevices] = useState<ScanDevice[]>([]);
+  const [scanDeviceId, setScanDeviceId] = useState("");
+  const [scanPages, setScanPages] = useState(1);
+  const [scanOcrAfter, setScanOcrAfter] = useState(false);
   const [drawMode, setDrawMode] = useState(false);
   const [stroke, setStroke] = useState<[number, number][]>([]);
   const [drawing, setDrawing] = useState(false);
@@ -75,7 +85,22 @@ function App() {
 
   useEffect(() => {
     invoke<AppInfo>("app_info").then(setInfo).catch(console.error);
+    refreshScanners().catch(() => undefined);
   }, []);
+
+  async function refreshScanners() {
+    try {
+      const devices = await invoke<ScanDevice[]>("scan_list_devices");
+      setScanDevices(devices);
+      setScanDeviceId((current) => {
+        if (devices.some((d) => d.id === current)) return current;
+        return devices[0]?.id ?? "";
+      });
+    } catch (e) {
+      setScanDevices([]);
+      setStatus(String(e));
+    }
+  }
 
   const refresh = useCallback(async (docPath: string, pageIndex: number) => {
     const count = await invoke<number>("pdf_page_count", { path: docPath });
@@ -326,6 +351,33 @@ function App() {
     });
   }
 
+  async function doHardwareScan() {
+    if (!scanDeviceId) {
+      setStatus("No scanner selected");
+      return;
+    }
+    const out =
+      (await saveAsDialog(`${WORK}/scanned.pdf`)) ?? `${WORK}/scanned.pdf`;
+    await withWork("scan", async () => {
+      await invoke("scan_to_pdf", {
+        job: {
+          deviceId: scanDeviceId,
+          settings: {
+            dpi: 200,
+            colorMode: "color",
+            ocrAfter: scanOcrAfter,
+            ocrLanguages: ocrLang,
+          },
+          appendTo: null,
+          outputPdf: out,
+          pageCount: scanPages,
+        },
+      });
+      setPath(out);
+      await refresh(out, 0);
+    });
+  }
+
   async function doMerge() {
     if (!path) return;
     const other = await open({
@@ -519,6 +571,56 @@ function App() {
             {t(locale, "scan")}
           </button>
         </div>
+
+        <h2>{t(locale, "scanHardware")}</h2>
+        <label className="field">
+          {t(locale, "scanDevice")}
+          <select
+            value={scanDeviceId}
+            onChange={(e) => setScanDeviceId(e.target.value)}
+          >
+            {scanDevices.length === 0 ? (
+              <option value="">—</option>
+            ) : (
+              scanDevices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.label} ({d.id})
+                </option>
+              ))
+            )}
+          </select>
+        </label>
+        <label className="field">
+          {t(locale, "scanPages")}
+          <input
+            type="number"
+            min={1}
+            max={20}
+            value={scanPages}
+            onChange={(e) => setScanPages(Number(e.target.value) || 1)}
+          />
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={scanOcrAfter}
+            onChange={(e) => setScanOcrAfter(e.target.checked)}
+          />
+          {t(locale, "scanOcrAfter")}
+        </label>
+        <div className="btn-row">
+          <button type="button" disabled={busy} onClick={refreshScanners}>
+            {t(locale, "scanRefresh")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !scanDeviceId}
+            onClick={doHardwareScan}
+          >
+            {t(locale, "scanHardware")}
+          </button>
+        </div>
+
         <button type="button" disabled={busy || !path} onClick={doMerge}>
           {t(locale, "merge")}
         </button>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Draft AppStream metainfo — update screenshots/releases before Flathub. -->
+<component type="desktop-application">
+  <id>org.scriptura.Scriptura</id>
+  <name>Scriptura</name>
+  <summary>Open-source PDF editor with text edit, scan, and OCR</summary>
+  <summary xml:lang="de">Open-Source-PDF-Editor mit Textbearbeitung, Scan und OCR</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <developer_name>Scriptura contributors</developer_name>
+  <url type="homepage">https://github.com/inzurgent/scriptura</url>
+  <url type="bugtracker">https://github.com/inzurgent/scriptura/issues</url>
+  <description>
+    <p>
+      Scriptura is an AGPL-3.0 PDF editor for Linux (Flatpak / Bazzite) and Windows:
+      view and edit base text, organize pages, create PDFs from scanners or images,
+      and run searchable OCR with European language packs.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.scriptura.Scriptura.desktop</launchable>
+  <categories>
+    <category>Office</category>
+    <category>Graphics</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-12-06">
+      <description>
+        <p>Draft packaging; MVP core (edit, OCR, page ops, annotations).</p>
+      </description>
+    </release>
+  </releases>
+</component>

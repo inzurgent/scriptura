@@ -142,6 +142,36 @@ fn main() -> ExitCode {
     );
     println!("ocr ok ({} chars)", ocr_text.len());
 
+    let backend = scriptura_lib_smoke::scan_backend();
+    println!(
+        "scan backend={} platform={} scanimage={:?}",
+        backend.0, backend.1, backend.2
+    );
+    match scriptura_lib_smoke::scan_list() {
+        Ok(devs) => {
+            println!("scan devices={}", devs.len());
+            for (id, label) in &devs {
+                println!("  {id} — {label}");
+            }
+            if let Some((id, _)) = devs.iter().find(|(id, _)| id.starts_with("test:")) {
+                let scanned = out.join("sane-test.pdf");
+                let pages = scriptura_lib_smoke::scan_pdf(
+                    id,
+                    scanned.to_str().unwrap(),
+                    1,
+                    false,
+                )
+                .expect("scan_to_pdf test device");
+                println!("sane test:0 → pdf pages={pages}");
+                assert!(pages >= 1);
+                assert!(scanned.exists());
+            } else {
+                println!("no SANE test device — skip hardware scan");
+            }
+        }
+        Err(e) => println!("scan list skipped: {e}"),
+    }
+
     println!("SMOKE PASS");
     ExitCode::SUCCESS
 }
@@ -153,6 +183,7 @@ mod scriptura_lib_smoke {
         PageOpsRequest,
     };
     use scriptura_lib::ocr::{self, OcrRequest};
+    use scriptura_lib::scan::{self, ScanJob, ScanSettings};
 
     // Re-export access via the library crate — need pub(crate) modules exposed.
     // The lib is `scriptura_lib`; modules are private. Use the same crate path by
@@ -247,6 +278,35 @@ mod scriptura_lib_smoke {
             output_pdf: output.into(),
             languages: languages.into(),
             dpi,
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn scan_backend() -> (String, String, Option<String>) {
+        let info = scan::backend_info();
+        (info.backend, info.platform, info.scanimage)
+    }
+    pub fn scan_list() -> Result<Vec<(String, String)>, String> {
+        scan::list_devices()
+            .map(|d| d.into_iter().map(|x| (x.id, x.label)).collect())
+            .map_err(|e| e.to_string())
+    }
+    pub fn scan_pdf(
+        device_id: &str,
+        out: &str,
+        pages: u32,
+        ocr_after: bool,
+    ) -> Result<u32, String> {
+        scan::scan_to_pdf(&ScanJob {
+            device_id: device_id.into(),
+            settings: ScanSettings {
+                dpi: 150,
+                color_mode: "color".into(),
+                ocr_after,
+                ocr_languages: "eng".into(),
+            },
+            append_to: None,
+            output_pdf: out.into(),
+            page_count: Some(pages),
         })
         .map_err(|e| e.to_string())
     }

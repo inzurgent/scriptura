@@ -7,6 +7,7 @@ use pdf::{
     AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest, PageOpsRequest,
     PageRender, SearchHit,
 };
+use scan::{ScanBackendInfo, ScanDevice, ScanJob};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -42,8 +43,8 @@ fn app_info() -> AppInfo {
         engines: Engines {
             pdf: "MuPDF (mupdf 0.8)",
             ocr: "Tesseract (external; eng+deu via app tessdata)",
-            scan_linux: "SANE (stub — use images→PDF)",
-            scan_windows: "WIA (stub)",
+            scan_linux: "SANE via scanimage",
+            scan_windows: "WIA (stub — images→PDF)",
         },
     }
 }
@@ -119,8 +120,18 @@ fn ocr_make_searchable(req: OcrRequest) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn scan_list_devices() -> Result<Vec<String>, String> {
+fn scan_backend_info() -> ScanBackendInfo {
+    scan::backend_info()
+}
+
+#[tauri::command]
+fn scan_list_devices() -> Result<Vec<ScanDevice>, String> {
     scan::list_devices().map_err(err_str)
+}
+
+#[tauri::command]
+fn scan_to_pdf(job: ScanJob) -> Result<u32, String> {
+    scan::scan_to_pdf(&job).map_err(err_str)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -144,7 +155,9 @@ pub fn run() {
             ocr_status,
             ocr_ensure_packs,
             ocr_make_searchable,
+            scan_backend_info,
             scan_list_devices,
+            scan_to_pdf,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Scriptura");
