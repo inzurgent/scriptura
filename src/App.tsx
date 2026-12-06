@@ -2,6 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { availableLocales, detectLocale, t, type Locale } from "./i18n";
+import {
+  applyResolvedTheme,
+  loadThemePreference,
+  resolveTheme,
+  saveThemePreference,
+  type ThemePreference,
+} from "./theme";
 import "./App.css";
 
 type AppInfo = {
@@ -63,6 +70,7 @@ const OCR_LANG_OPTIONS = [
 
 function App() {
   const [locale, setLocale] = useState<Locale>(detectLocale);
+  const [themePref, setThemePref] = useState<ThemePreference>(loadThemePreference);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [path, setPath] = useState("");
   const [page, setPage] = useState(0);
@@ -87,6 +95,16 @@ function App() {
     invoke<AppInfo>("app_info").then(setInfo).catch(console.error);
     refreshScanners().catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    applyResolvedTheme(resolveTheme(themePref));
+    saveThemePreference(themePref);
+    if (themePref !== "system") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => applyResolvedTheme(resolveTheme("system"));
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [themePref]);
 
   async function refreshScanners() {
     try {
@@ -441,6 +459,18 @@ function App() {
                 {code}
               </option>
             ))}
+          </select>
+        </label>
+
+        <label className="field">
+          {t(locale, "theme")}
+          <select
+            value={themePref}
+            onChange={(e) => setThemePref(e.target.value as ThemePreference)}
+          >
+            <option value="light">{t(locale, "themeLight")}</option>
+            <option value="dark">{t(locale, "themeDark")}</option>
+            <option value="system">{t(locale, "themeSystem")}</option>
           </select>
         </label>
 

@@ -1,4 +1,5 @@
-:root {
+:root,
+html[data-theme="light"] {
   --ink: #1c211e;
   --paper: #f2eee4;
   --panel: #faf7f0;
@@ -6,12 +7,36 @@
   --accent-2: #8b5a2b;
   --line: #d2cbbd;
   --muted: #5c635e;
+  --control-bg: #fff;
+  --btn-fg: #f6faf8;
+  --page-bg: #fff;
+  --shadow: rgba(40, 45, 40, 0.08);
+  --grad-a: #e4ece7;
+  --grad-b: #ebe2d3;
   font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   color: var(--ink);
   background:
-    radial-gradient(900px 480px at 0% 0%, #e4ece7 0%, transparent 60%),
-    radial-gradient(700px 420px at 100% 0%, #ebe2d3 0%, transparent 55%),
+    radial-gradient(900px 480px at 0% 0%, var(--grad-a) 0%, transparent 60%),
+    radial-gradient(700px 420px at 100% 0%, var(--grad-b) 0%, transparent 55%),
     var(--paper);
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  --ink: #e6e8e4;
+  --paper: #171a18;
+  --panel: #1e2320;
+  --accent: #5a9a88;
+  --accent-2: #c4a07a;
+  --line: #343b36;
+  --muted: #9aa39b;
+  --control-bg: #121512;
+  --btn-fg: #0e1210;
+  --page-bg: #0f1210;
+  --shadow: rgba(0, 0, 0, 0.45);
+  --grad-a: #1a2822;
+  --grad-b: #2a241c;
+  color-scheme: dark;
 }
 
 * {
@@ -21,6 +46,8 @@
 body {
   margin: 0;
   min-height: 100vh;
+  background: transparent;
+  color: inherit;
 }
 
 .layout {
@@ -32,7 +59,7 @@ body {
 .sidebar {
   padding: 1.25rem 1.1rem 2rem;
   border-right: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel) 92%, white);
+  background: color-mix(in srgb, var(--panel) 92%, var(--paper));
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
@@ -84,14 +111,15 @@ select {
   padding: 0.4rem 0.45rem;
   border: 1px solid var(--line);
   border-radius: 0.3rem;
-  background: #fff;
+  background: var(--control-bg);
+  color: var(--ink);
 }
 
 button {
   appearance: none;
   border: 1px solid var(--accent);
   background: var(--accent);
-  color: #f6faf8;
+  color: var(--btn-fg);
   border-radius: 0.3rem;
   padding: 0.4rem 0.65rem;
   cursor: pointer;
@@ -130,9 +158,9 @@ button:disabled {
 .page-frame {
   position: relative;
   display: inline-block;
-  background: #fff;
+  background: var(--page-bg);
   border: 1px solid var(--line);
-  box-shadow: 0 10px 30px rgba(40, 45, 40, 0.08);
+  box-shadow: 0 10px 30px var(--shadow);
   max-width: 100%;
   touch-action: none;
 }
@@ -164,10 +192,14 @@ button:disabled {
 }
 
 .ink-preview {
-  stroke: #1c4f9c;
+  stroke: #6ea0e8;
   stroke-width: 3;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+html[data-theme="light"] .ink-preview {
+  stroke: #1c4f9c;
 }
 
 .path-hint {
