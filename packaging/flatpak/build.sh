@@ -26,15 +26,14 @@ flatpak install --user --noninteractive flathub \
   org.freedesktop.Sdk.Extension.llvm21//25.08
 
 echo "==> flatpak-builder"
-rm -rf "$BUILD_DIR"
 mkdir -p "$REPO_DIR"
-flatpak-builder \
-  --user \
-  --force-clean \
-  --disable-rofiles-fuse \
-  --repo="$REPO_DIR" \
-  "$BUILD_DIR" \
-  "$MANIFEST"
+FB_ARGS=(--user --disable-rofiles-fuse --repo="$REPO_DIR")
+# Default: force-clean. Set FLATPAK_FORCE_CLEAN=0 to reuse module cache (faster rebuilds).
+if [[ "${FLATPAK_FORCE_CLEAN:-1}" != "0" ]]; then
+  FB_ARGS+=(--force-clean)
+  rm -rf "$BUILD_DIR"
+fi
+flatpak-builder "${FB_ARGS[@]}" "$BUILD_DIR" "$MANIFEST"
 
 echo "==> bundle $BUNDLE"
 rm -f "$BUNDLE"

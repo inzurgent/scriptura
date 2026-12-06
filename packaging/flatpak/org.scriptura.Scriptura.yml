@@ -36,6 +36,12 @@ finish-args:
   - --device=all
   - --env=TESSDATA_PREFIX=/app/share/tessdata
   - --env=SANE_CONFIG_DIR=/app/etc/sane.d
+  # Bazzite / NVIDIA / Wayland: avoid WebKitGTK Error 71 instant crash
+  # (wrapper also sets these; finish-args make them visible in flatpak info)
+  - --env=GDK_BACKEND=x11
+  - --env=WEBKIT_DISABLE_DMABUF_RENDERER=1
+  - --env=WEBKIT_DISABLE_COMPOSITING_MODE=1
+  - --env=__NV_DISABLE_EXPLICIT_SYNC=1
 
 modules:
   - name: leptonica
@@ -111,7 +117,8 @@ modules:
       - npm ci --legacy-peer-deps
       - npm run build
       - cargo build --manifest-path src-tauri/Cargo.toml --release --features pdf-engine
-      - install -Dm755 src-tauri/target/release/scriptura /app/bin/scriptura
+      - install -Dm755 src-tauri/target/release/scriptura /app/bin/scriptura-bin
+      - install -Dm755 packaging/flatpak/scriptura-wrapper.sh /app/bin/scriptura
       - install -Dm644 packaging/flatpak/org.scriptura.Scriptura.desktop /app/share/applications/org.scriptura.Scriptura.desktop
       - install -Dm644 packaging/flatpak/org.scriptura.Scriptura.metainfo.xml /app/share/metainfo/org.scriptura.Scriptura.metainfo.xml
       - install -Dm644 src-tauri/icons/32x32.png /app/share/icons/hicolor/32x32/apps/org.scriptura.Scriptura.png

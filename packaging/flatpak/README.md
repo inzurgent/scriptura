@@ -5,64 +5,95 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## What is inside
 
-- Scriptura (Tauri 2 + MuPDF)
+- Scriptura (Tauri 2 + MuPDF) via wrapper → `scriptura-bin`
 - Tesseract 5.5 + **eng** / **deu** tessdata_fast (+ PDF config)
 - SANE backends + **scanimage** (USB scanners via `--device=all`)
+- Bazzite/NVIDIA/Wayland crash workarounds baked into the wrapper + finish-args
+
+## Wayland Error 71 (instant quit)
+
+Tauri/WebKitGTK on Bazzite (especially NVIDIA + Wayland) often dies with:
+
+```text
+Gdk-Message: Error 71 (Protocol error) dispatching to Wayland display.
+```
+
+**Fixed in current builds** by defaulting to:
+
+| Env | Value |
+|-----|--------|
+| `GDK_BACKEND` | `x11` (XWayland) |
+| `WEBKIT_DISABLE_DMABUF_RENDERER` | `1` |
+| `WEBKIT_DISABLE_COMPOSITING_MODE` | `1` |
+| `__NV_DISABLE_EXPLICIT_SYNC` | `1` |
+
+### Interim workaround (old bundle, before reinstall)
+
+```bash
+GDK_BACKEND=x11 flatpak run org.scriptura.Scriptura
+# or:
+WEBKIT_DISABLE_DMABUF_RENDERER=1 flatpak run org.scriptura.Scriptura
+```
+
+Persistent override without reinstalling:
+
+```bash
+flatpak override --user \
+  --env=GDK_BACKEND=x11 \
+  --env=WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+  org.scriptura.Scriptura
+```
 
 ## Build the `.flatpak`
-
-From the repo root (needs `flatpak` + `flatpak-builder`, network for first SDK download and Cargo/npm):
 
 ```bash
 chmod +x packaging/flatpak/build.sh
 ./packaging/flatpak/build.sh
+# faster rebuild (reuse leptonica/tesseract/sane cache):
+# FLATPAK_FORCE_CLEAN=0 ./packaging/flatpak/build.sh
 ```
 
-Output: `packaging/flatpak/org.scriptura.Scriptura.flatpak`
+Output: `packaging/flatpak/org.scriptura.Scriptura.flatpak`  
+Commit first — git source packages committed files only.
 
-Commit your tree first — the manifest uses the local **git** source (`branch: main`), so only committed files are packaged.
+## Reinstall on Bazzite
 
-## Install on Bazzite (exact steps)
-
-1. Get the bundle (~50 MB):
-   - Project artifact: `org.scriptura.Scriptura.flatpak` (from agent store `artifacts/`), **or**
-   - Rebuild: `./packaging/flatpak/build.sh` after cloning https://github.com/inzurgent/scriptura
-2. Copy the file onto the Bazzite machine (USB / `scp` / download).
-3. Install & run:
+1. Get the new bundle (~50 MB) from Project `artifacts/org.scriptura.Scriptura.flatpak` or rebuild.
+2. Replace the installed app:
 
 ```bash
+flatpak uninstall --user -y org.scriptura.Scriptura || true
 flatpak install --user --bundle org.scriptura.Scriptura.flatpak
 flatpak run org.scriptura.Scriptura
 ```
 
-4. Check scanner permissions (menu entry appears automatically after install):
+3. Confirm crash workarounds are present:
 
 ```bash
 flatpak info --show-permissions org.scriptura.Scriptura
-# Expect devices=…;all;
-# If needed:
-flatpak override --user --device=all org.scriptura.Scriptura
+# Expect env: GDK_BACKEND=x11, WEBKIT_DISABLE_DMABUF_RENDERER=1, …
 ```
 
-5. Scanner smoke (optional):
+4. Scanner check (optional):
 
 ```bash
 flatpak run --command=scanimage org.scriptura.Scriptura -L
-flatpak run --command=tesseract org.scriptura.Scriptura --list-langs
 ```
+
+If a USB scanner is missing: `flatpak override --user --device=all org.scriptura.Scriptura`
 
 ## Permissions (finish-args)
 
-| Permission | Why |
-|------------|-----|
-| Wayland / X11 / dri | GUI + GPU |
+| Permission / env | Why |
+|------------------|-----|
+| Wayland / X11 / dri | GUI + GPU (app defaults to X11 via `GDK_BACKEND`) |
 | cups | Print |
-| network | Extra OCR packs / updates |
+| network | Extra OCR packs |
 | xdg-documents, download, pictures | Common PDF locations |
 | FileChooser / Documents portals | Open/Save dialogs |
 | **device=all** | SANE USB / local scanners |
-| `TESSDATA_PREFIX=/app/share/tessdata` | Bundled eng+deu |
-| `SANE_CONFIG_DIR=/app/etc/sane.d` | In-app SANE config |
+| `TESSDATA_PREFIX` / `SANE_CONFIG_DIR` | Bundled OCR + SANE config |
+| WebKit / GDK / NVIDIA env vars | Avoid Error 71 crash |
 
 ## Windows note
 
