@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { availableLocales, detectLocale, t, type Locale } from "./i18n";
 import {
   applyResolvedTheme,
@@ -68,11 +69,20 @@ const OCR_LANG_OPTIONS = [
   { value: "eng+deu", label: "eng+deu" },
 ];
 
+let workSeq = 0;
+function workOut(label: string): string {
+  workSeq += 1;
+  return `${WORK}/${label}-${Date.now()}-${workSeq}.pdf`;
+}
+
 function App() {
   const [locale, setLocale] = useState<Locale>(detectLocale);
   const [themePref, setThemePref] = useState<ThemePreference>(loadThemePreference);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [path, setPath] = useState("");
+  /** Canonical path Save overwrites; null means Save must prompt (Save As). */
+  const [saveTarget, setSaveTarget] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [page, setPage] = useState(0);
   const [pageCount, setPageCount] = useState(0);
   const [render, setRender] = useState<PageRender | null>(null);
@@ -96,6 +106,16 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
+  const dirtyRef = useRef(false);
+  const localeRef = useRef(locale);
+
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
 
   useEffect(() => {
     invoke<AppInfo>("app_info").then(setInfo).catch(console.error);
@@ -130,6 +150,48 @@ function App() {
     };
   }, [settingsOpen]);
 
+  useEffect(() => {
+    const display = saveTarget || path;
+    const title = display
+      ? `Scriptura — ${display.split("/").pop()}${dirty ? " *" : ""}`
+      : "Scriptura";
+    getCurrentWindow().setTitle(title).catch(() => undefined);
+  }, [path, saveTarget, dirty]);
+
+  useEffect(() => {
+    const onBeforeUnload = (ev: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
+      ev.preventDefault();
+      ev.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+
+    let unlisten: (() => void) | undefined;
+    getCurrentWindow()
+      .onCloseRequested(async (event) => {
+        if (!dirtyRef.current) return;
+        event.preventDefault();
+        const discard = await ask(t(localeRef.current, "unsavedMessage"), {
+          title: t(localeRef.current, "unsavedTitle"),
+          kind: "warning",
+        });
+        if (discard) {
+          dirtyRef.current = false;
+          setDirty(false);
+          await getCurrentWindow().destroy();
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(console.error);
+
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      unlisten?.();
+    };
+  }, []);
+
   async function refreshScanners() {
     try {
       const devices = await invoke<ScanDevice[]>("scan_list_devices");
@@ -159,12 +221,23 @@ function App() {
     setStroke([]);
   }, []);
 
+  async function confirmDiscard(): Promise<boolean> {
+    if (!dirtyRef.current) return true;
+    return ask(t(locale, "unsavedMessage"), {
+      title: t(locale, "unsavedTitle"),
+      kind: "warning",
+    });
+  }
+
   async function openPath(docPath: string) {
+    if (!(await confirmDiscard())) return;
     setBusy(true);
     setStatus(t(locale, "working"));
     try {
       await invoke("ocr_ensure_packs").catch(() => undefined);
       setPath(docPath);
+      setSaveTarget(docPath);
+      setDirty(false);
       await refresh(docPath, 0);
       setStatus(`${t(locale, "done")}: ${docPath}`);
     } catch (e) {
@@ -175,13 +248,22 @@ function App() {
   }
 
   async function openDialog() {
+    if (!(await confirmDiscard())) return;
+    // Temporarily clear dirty so the open dialog path doesn't double-prompt if
+    // openPath runs after a successful pick (confirm already handled).
+    const wasDirty = dirtyRef.current;
+    dirtyRef.current = false;
     const selected = await open({
       multiple: false,
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
     if (typeof selected === "string" && selected) {
+      setDirty(false);
       await openPath(selected);
+      return;
     }
+    dirtyRef.current = wasDirty;
+    setDirty(wasDirty);
   }
 
   async function saveAsDialog(defaultPath: string): Promise<string | null> {
@@ -205,16 +287,79 @@ function App() {
     }
   }
 
+  async function applyMutation(
+    label: string,
+    write: (out: string) => Promise<void>,
+    pageAfter?: number,
+    opts?: { clearSaveTarget?: boolean },
+  ) {
+    if (!path && !opts?.clearSaveTarget) return;
+    const out = workOut(label);
+    await withWork(label, async () => {
+      await write(out);
+      setPath(out);
+      if (opts?.clearSaveTarget) setSaveTarget(null);
+      setDirty(true);
+      await refresh(out, pageAfter ?? page);
+    });
+  }
+
+  async function doSave() {
+    if (!path) return;
+    if (!saveTarget) {
+      await doSaveAs();
+      return;
+    }
+    await withWork("save", async () => {
+      await invoke("fs_copy", { from: path, to: saveTarget });
+      setPath(saveTarget);
+      setDirty(false);
+      await refresh(saveTarget, page);
+      setStatus(t(locale, "savedStatus"));
+    });
+  }
+
+  async function doSaveAs() {
+    if (!path) return;
+    const suggested =
+      saveTarget ||
+      (path.endsWith(".pdf") ? path : `${WORK}/document.pdf`);
+    const dest = await saveAsDialog(suggested);
+    if (!dest) return;
+    await withWork("save-as", async () => {
+      await invoke("fs_copy", { from: path, to: dest });
+      setSaveTarget(dest);
+      setPath(dest);
+      setDirty(false);
+      await refresh(dest, page);
+      setStatus(`${t(locale, "savedStatus")}: ${dest}`);
+    });
+  }
+
+  async function reloadDoc() {
+    if (!path) return;
+    const target = saveTarget || path;
+    if (!(await confirmDiscard())) return;
+    setBusy(true);
+    try {
+      setPath(target);
+      setSaveTarget(target);
+      setDirty(false);
+      await refresh(target, page);
+      setStatus(`${t(locale, "done")}: ${target}`);
+    } catch (e) {
+      setStatus(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function applyEdit() {
     if (!path) return;
-    const out =
-      (await saveAsDialog(`${WORK}/edited.pdf`)) ?? `${WORK}/edited.pdf`;
-    await withWork("edit", async () => {
+    await applyMutation("edit", async (out) => {
       await invoke("pdf_edit_text", {
         req: { path, page, needle, replacement, outPath: out },
       });
-      setPath(out);
-      await refresh(out, page);
     });
   }
 
@@ -233,21 +378,16 @@ function App() {
 
   async function doHighlight() {
     if (!path) return;
-    const out =
-      (await saveAsDialog(`${WORK}/highlight.pdf`)) ?? `${WORK}/highlight.pdf`;
-    await withWork("highlight", async () => {
+    await applyMutation("highlight", async (out) => {
       await invoke("pdf_annotate_highlight", {
         req: { path, page, needle, outPath: out },
       });
-      setPath(out);
-      await refresh(out, page);
     });
   }
 
   async function doNote() {
     if (!path) return;
-    const out = (await saveAsDialog(`${WORK}/note.pdf`)) ?? `${WORK}/note.pdf`;
-    await withWork("note", async () => {
+    await applyMutation("note", async (out) => {
       await invoke("pdf_annotate_note", {
         req: {
           path,
@@ -258,8 +398,6 @@ function App() {
           outPath: out,
         },
       });
-      setPath(out);
-      await refresh(out, page);
     });
   }
 
@@ -286,10 +424,7 @@ function App() {
         setStatus(t(locale, "insertTextContent"));
         return;
       }
-      const out =
-        (await saveAsDialog(`${WORK}/insert-text.pdf`)) ??
-        `${WORK}/insert-text.pdf`;
-      await withWork("insert-text", async () => {
+      await applyMutation("insert-text", async (out) => {
         await invoke("pdf_insert_text", {
           req: {
             path,
@@ -301,9 +436,7 @@ function App() {
             outPath: out,
           },
         });
-        setPath(out);
         setPlaceMode("none");
-        await refresh(out, page);
       });
       return;
     }
@@ -312,10 +445,7 @@ function App() {
         setStatus(t(locale, "insertImagePick"));
         return;
       }
-      const out =
-        (await saveAsDialog(`${WORK}/insert-image.pdf`)) ??
-        `${WORK}/insert-image.pdf`;
-      await withWork("insert-image", async () => {
+      await applyMutation("insert-image", async (out) => {
         await invoke("pdf_insert_image", {
           req: {
             path,
@@ -328,9 +458,7 @@ function App() {
             outPath: out,
           },
         });
-        setPath(out);
         setPlaceMode("none");
-        await refresh(out, page);
       });
     }
   }
@@ -375,22 +503,22 @@ function App() {
 
   async function doInsertBlankPage() {
     if (!path) return;
-    const out =
-      (await saveAsDialog(`${WORK}/blank-page.pdf`)) ?? `${WORK}/blank-page.pdf`;
     const at = Math.min(page + 1, pageCount);
-    await withWork("blank-page", async () => {
-      await invoke("pdf_insert_blank_page", {
-        req: {
-          path,
-          atPage: at,
-          width: null,
-          height: null,
-          outPath: out,
-        },
-      });
-      setPath(out);
-      await refresh(out, at);
-    });
+    await applyMutation(
+      "blank-page",
+      async (out) => {
+        await invoke("pdf_insert_blank_page", {
+          req: {
+            path,
+            atPage: at,
+            width: null,
+            height: null,
+            outPath: out,
+          },
+        });
+      },
+      at,
+    );
   }
 
   function enablePlaceText() {
@@ -401,23 +529,18 @@ function App() {
 
   async function commitFreehand() {
     if (!path || stroke.length < 2) return;
-    const out = (await saveAsDialog(`${WORK}/ink.pdf`)) ?? `${WORK}/ink.pdf`;
-    await withWork("ink", async () => {
+    await applyMutation("ink", async (out) => {
       await invoke("pdf_annotate_ink", {
         req: { path, page, strokes: [stroke], outPath: out },
       });
-      setPath(out);
       setStroke([]);
       setDrawMode(false);
-      await refresh(out, page);
     });
   }
 
   async function doRotate() {
     if (!path) return;
-    const out =
-      (await saveAsDialog(`${WORK}/rotated.pdf`)) ?? `${WORK}/rotated.pdf`;
-    await withWork("rotate", async () => {
+    await applyMutation("rotate", async (out) => {
       await invoke("pdf_page_ops", {
         req: {
           path,
@@ -429,30 +552,28 @@ function App() {
           moveTo: null,
         },
       });
-      setPath(out);
-      await refresh(out, page);
     });
   }
 
   async function doDelete() {
     if (!path || pageCount < 2) return;
-    const out =
-      (await saveAsDialog(`${WORK}/deleted.pdf`)) ?? `${WORK}/deleted.pdf`;
-    await withWork("delete", async () => {
-      await invoke("pdf_page_ops", {
-        req: {
-          path,
-          outPath: out,
-          rotatePage: null,
-          rotateDegrees: null,
-          deletePage: page,
-          moveFrom: null,
-          moveTo: null,
-        },
-      });
-      setPath(out);
-      await refresh(out, 0);
-    });
+    await applyMutation(
+      "delete",
+      async (out) => {
+        await invoke("pdf_page_ops", {
+          req: {
+            path,
+            outPath: out,
+            rotatePage: null,
+            rotateDegrees: null,
+            deletePage: page,
+            moveFrom: null,
+            moveTo: null,
+          },
+        });
+      },
+      0,
+    );
   }
 
   async function ensureOcr() {
@@ -463,23 +584,25 @@ function App() {
 
   async function doOcr() {
     if (!path) return;
-    const out = (await saveAsDialog(`${WORK}/ocr.pdf`)) ?? `${WORK}/ocr.pdf`;
-    await withWork("ocr", async () => {
-      await invoke("ocr_ensure_packs");
-      await invoke("ocr_make_searchable", {
-        req: {
-          inputPdf: path,
-          outputPdf: out,
-          languages: ocrLang,
-          dpi: 200,
-        },
-      });
-      setPath(out);
-      await refresh(out, 0);
-    });
+    await applyMutation(
+      "ocr",
+      async (out) => {
+        await invoke("ocr_ensure_packs");
+        await invoke("ocr_make_searchable", {
+          req: {
+            inputPdf: path,
+            outputPdf: out,
+            languages: ocrLang,
+            dpi: 200,
+          },
+        });
+      },
+      0,
+    );
   }
 
   async function doImagesToPdf() {
+    if (!(await confirmDiscard())) return;
     const images = await open({
       multiple: true,
       filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
@@ -493,13 +616,14 @@ function App() {
             `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-2.jpg`,
           ];
     if (!list.length) return;
-    const out =
-      (await saveAsDialog(`${WORK}/from-images.pdf`)) ?? `${WORK}/from-images.pdf`;
-    await withWork("images", async () => {
-      await invoke("pdf_images_to_pdf", { images: list, outPath: out });
-      setPath(out);
-      await refresh(out, 0);
-    });
+    await applyMutation(
+      "images",
+      async (out) => {
+        await invoke("pdf_images_to_pdf", { images: list, outPath: out });
+      },
+      0,
+      { clearSaveTarget: true },
+    );
   }
 
   async function doHardwareScan() {
@@ -507,26 +631,28 @@ function App() {
       setStatus("No scanner selected");
       return;
     }
-    const out =
-      (await saveAsDialog(`${WORK}/scanned.pdf`)) ?? `${WORK}/scanned.pdf`;
-    await withWork("scan", async () => {
-      await invoke("scan_to_pdf", {
-        job: {
-          deviceId: scanDeviceId,
-          settings: {
-            dpi: 200,
-            colorMode: "color",
-            ocrAfter: scanOcrAfter,
-            ocrLanguages: ocrLang,
+    if (!(await confirmDiscard())) return;
+    await applyMutation(
+      "scan",
+      async (out) => {
+        await invoke("scan_to_pdf", {
+          job: {
+            deviceId: scanDeviceId,
+            settings: {
+              dpi: 200,
+              colorMode: "color",
+              ocrAfter: scanOcrAfter,
+              ocrLanguages: ocrLang,
+            },
+            appendTo: null,
+            outputPdf: out,
+            pageCount: scanPages,
           },
-          appendTo: null,
-          outputPdf: out,
-          pageCount: scanPages,
-        },
-      });
-      setPath(out);
-      await refresh(out, 0);
-    });
+        });
+      },
+      0,
+      { clearSaveTarget: true },
+    );
   }
 
   async function doMerge() {
@@ -539,13 +665,14 @@ function App() {
       typeof other === "string"
         ? other
         : `${FIXTURE_ROOT}/07-page-ops/pages-b.pdf`;
-    const out =
-      (await saveAsDialog(`${WORK}/merged.pdf`)) ?? `${WORK}/merged.pdf`;
-    await withWork("merge", async () => {
-      await invoke("pdf_merge", { inputs: [path, second], outPath: out });
-      setPath(out);
-      await refresh(out, 0);
-    });
+    await applyMutation(
+      "merge",
+      async (out) => {
+        await invoke("pdf_merge", { inputs: [path, second], outPath: out });
+      },
+      0,
+      { clearSaveTarget: true },
+    );
   }
 
   async function goPage(next: number) {
@@ -560,6 +687,12 @@ function App() {
     }
   }
 
+  async function loadFixture(fixturePath: string) {
+    if (!fixturePath) return;
+    await openPath(fixturePath);
+    setSettingsOpen(false);
+  }
+
   const strokePath = stroke.length
     ? stroke
         .map(([x, y], i) => {
@@ -569,6 +702,11 @@ function App() {
         })
         .join(" ")
     : "";
+
+  const displayPath = saveTarget || path;
+  const pathLabel = displayPath
+    ? `${displayPath}${dirty ? ` ${t(locale, "dirtyMark")}` : ""}`
+    : "—";
 
   return (
     <div className="shell">
@@ -584,13 +722,23 @@ function App() {
           </button>
           <button
             type="button"
+            disabled={busy || !path || (!dirty && !!saveTarget)}
+            onClick={doSave}
+          >
+            {t(locale, "save")}
+          </button>
+          <button type="button" disabled={busy || !path} onClick={doSaveAs}>
+            {t(locale, "saveAs")}
+          </button>
+          <button
+            type="button"
             disabled={busy || !path}
-            onClick={() => path && openPath(path)}
+            onClick={reloadDoc}
           >
             {t(locale, "reload")}
           </button>
-          <p className="path-hint" title={path}>
-            {path || "—"}
+          <p className="path-hint" title={pathLabel}>
+            {pathLabel}
           </p>
         </div>
 
@@ -659,8 +807,7 @@ function App() {
                   disabled={busy}
                   onChange={(e) => {
                     if (e.target.value) {
-                      openPath(e.target.value);
-                      setSettingsOpen(false);
+                      loadFixture(e.target.value);
                     }
                   }}
                 >

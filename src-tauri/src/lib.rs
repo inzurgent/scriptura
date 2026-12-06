@@ -121,6 +121,20 @@ fn pdf_insert_blank_page(req: InsertBlankPageRequest) -> Result<u32, String> {
 }
 
 #[tauri::command]
+fn fs_copy(from: String, to: String) -> Result<(), String> {
+    if from == to {
+        return Ok(());
+    }
+    if let Some(parent) = std::path::Path::new(&to).parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(err_str)?;
+        }
+    }
+    std::fs::copy(&from, &to).map_err(err_str)?;
+    Ok(())
+}
+
+#[tauri::command]
 fn ocr_status() -> TessdataStatus {
     ocr::tessdata_status()
 }
@@ -171,6 +185,7 @@ pub fn run() {
             pdf_insert_text,
             pdf_insert_image,
             pdf_insert_blank_page,
+            fs_copy,
             ocr_status,
             ocr_ensure_packs,
             ocr_make_searchable,

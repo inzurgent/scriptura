@@ -173,6 +173,15 @@ fn main() -> ExitCode {
     assert_eq!(after, before + 1);
     println!("insert_blank ok ({before}→{after})");
 
+    let copy_dest = out.join("copied.pdf");
+    scriptura_lib_smoke::copy_file(
+        letter.to_str().unwrap(),
+        copy_dest.to_str().unwrap(),
+    )
+    .expect("fs_copy");
+    assert!(copy_dest.exists());
+    println!("fs_copy ok");
+
     let ocr_out = out.join("ocr.pdf");
     scriptura_lib_smoke::ensure_ocr().expect("ensure tessdata");
     scriptura_lib_smoke::ocr(
@@ -373,6 +382,18 @@ mod scriptura_lib_smoke {
             out_path: out.into(),
         })
         .map_err(|e| e.to_string())
+    }
+    pub fn copy_file(from: &str, to: &str) -> Result<(), String> {
+        if from == to {
+            return Ok(());
+        }
+        if let Some(parent) = std::path::Path::new(to).parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        std::fs::copy(from, to).map_err(|e| e.to_string())?;
+        Ok(())
     }
     pub fn ensure_ocr() -> Result<(), String> {
         ocr::ensure_eng_deu().map(|_| ()).map_err(|e| e.to_string())
