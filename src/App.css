@@ -280,6 +280,21 @@ button:disabled {
   word-break: break-word;
 }
 
+.zoom-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.zoom-pct {
+  min-width: 3.2rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 .canvas-pane {
   flex: 1;
   min-height: 0;
@@ -303,7 +318,7 @@ button:disabled {
   background: var(--page-bg);
   border: 1px solid var(--line);
   box-shadow: 0 10px 30px var(--shadow);
-  max-width: 100%;
+  max-width: none;
   touch-action: none;
   flex: 0 0 auto;
 }

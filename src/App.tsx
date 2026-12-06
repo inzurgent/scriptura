@@ -123,6 +123,14 @@ const FIXTURES = [
 const WORK = "/tmp/scriptura-ui-work";
 const RENDER_DPI = 144;
 const PDF_SCALE = 72 / RENDER_DPI;
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 4;
+const ZOOM_STEP = 0.1;
+
+function clampZoom(z: number): number {
+  const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+  return Math.round(clamped * 100) / 100;
+}
 
 const OCR_LANG_OPTIONS = [
   { value: "eng", label: "eng" },
@@ -147,6 +155,9 @@ function App() {
   const [page, setPage] = useState(0);
   const [pageCount, setPageCount] = useState(0);
   const [render, setRender] = useState<PageRender | null>(null);
+  /** Display zoom relative to the rendered bitmap (1 = 100%). */
+  const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
   const [needle, setNeedle] = useState("literally what he thinks");
   const [replacement, setReplacement] = useState("exactly what he believes");
   const [findHits, setFindHits] = useState<SearchHit[]>([]);
@@ -196,7 +207,9 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const canvasPaneRef = useRef<HTMLElement | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
+  zoomRef.current = zoom;
   const dirtyRef = useRef(false);
   const localeRef = useRef(locale);
   const openPathRef = useRef<(docPath: string) => Promise<void>>(async () => {});
@@ -588,6 +601,64 @@ function App() {
       width: (box.w / PDF_SCALE) * sx,
       height: (box.h / PDF_SCALE) * sy,
     };
+  }
+
+  function applyZoom(nextZoom: number, clientX?: number, clientY?: number) {
+    const pane = canvasPaneRef.current;
+    const prev = zoomRef.current;
+    const z = clampZoom(nextZoom);
+    if (z === prev) return;
+    if (
+      pane &&
+      clientX != null &&
+      clientY != null &&
+      Number.isFinite(clientX) &&
+      Number.isFinite(clientY)
+    ) {
+      const paneRect = pane.getBoundingClientRect();
+      const offsetX = clientX - paneRect.left;
+      const offsetY = clientY - paneRect.top;
+      const contentX = pane.scrollLeft + offsetX;
+      const contentY = pane.scrollTop + offsetY;
+      const ratio = z / prev;
+      zoomRef.current = z;
+      setZoom(z);
+      requestAnimationFrame(() => {
+        pane.scrollLeft = contentX * ratio - offsetX;
+        pane.scrollTop = contentY * ratio - offsetY;
+      });
+      return;
+    }
+    zoomRef.current = z;
+    setZoom(z);
+  }
+
+  function zoomIn() {
+    applyZoom(zoomRef.current + ZOOM_STEP);
+  }
+
+  function zoomOut() {
+    applyZoom(zoomRef.current - ZOOM_STEP);
+  }
+
+  function zoomReset() {
+    applyZoom(1);
+  }
+
+  function zoomFitWidth() {
+    const pane = canvasPaneRef.current;
+    if (!pane || !render) return;
+    const pad = 40;
+    applyZoom((pane.clientWidth - pad) / render.width);
+  }
+
+  function zoomFitPage() {
+    const pane = canvasPaneRef.current;
+    if (!pane || !render) return;
+    const pad = 40;
+    const zw = (pane.clientWidth - pad) / render.width;
+    const zh = (pane.clientHeight - pad) / render.height;
+    applyZoom(Math.min(zw, zh));
   }
 
   function normalizePdfRect(
@@ -1068,6 +1139,18 @@ function App() {
         ev.preventDefault();
         copySelection().catch((err) => setStatus(String(err)));
       }
+      if (mod && (ev.key === "=" || ev.key === "+")) {
+        ev.preventDefault();
+        zoomIn();
+      }
+      if (mod && ev.key === "-") {
+        ev.preventDefault();
+        zoomOut();
+      }
+      if (mod && ev.key === "0") {
+        ev.preventDefault();
+        zoomReset();
+      }
       if (ev.key === "Escape" && selectedWords.length) {
         setSelectedWords([]);
       }
@@ -1075,6 +1158,20 @@ function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [selectedWords, textBox, locale]);
+
+  // Ctrl/Cmd + wheel zoom (non-passive so we can prevent browser page zoom).
+  useEffect(() => {
+    const pane = canvasPaneRef.current;
+    if (!pane) return;
+    const onWheel = (ev: WheelEvent) => {
+      if (!(ev.ctrlKey || ev.metaKey)) return;
+      ev.preventDefault();
+      const factor = ev.deltaY < 0 ? 1.1 : 1 / 1.1;
+      applyZoom(zoomRef.current * factor, ev.clientX, ev.clientY);
+    };
+    pane.addEventListener("wheel", onWheel, { passive: false });
+    return () => pane.removeEventListener("wheel", onWheel);
+  }, [render]);
 
   async function commitFreehand() {
     if (!path || stroke.length < 2) return;
@@ -1352,6 +1449,52 @@ function App() {
             onClick={() => goPage(page + 1)}
           >
             {t(locale, "next")}
+          </button>
+        </div>
+
+        <div className="zoom-bar" role="group" aria-label={t(locale, "zoom")}>
+          <button
+            type="button"
+            disabled={!render || zoom <= ZOOM_MIN}
+            onClick={zoomOut}
+            title={`${t(locale, "zoomOut")} (Ctrl+-)`}
+          >
+            {t(locale, "zoomOut")}
+          </button>
+          <span className="zoom-pct" title={t(locale, "zoomHint")}>
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            disabled={!render || zoom >= ZOOM_MAX}
+            onClick={zoomIn}
+            title={`${t(locale, "zoomIn")} (Ctrl+=)`}
+          >
+            {t(locale, "zoomIn")}
+          </button>
+          <button
+            type="button"
+            disabled={!render}
+            onClick={zoomFitWidth}
+            title={t(locale, "zoomFitWidth")}
+          >
+            {t(locale, "zoomFitWidth")}
+          </button>
+          <button
+            type="button"
+            disabled={!render}
+            onClick={zoomFitPage}
+            title={t(locale, "zoomFitPage")}
+          >
+            {t(locale, "zoomFitPage")}
+          </button>
+          <button
+            type="button"
+            disabled={!render || zoom === 1}
+            onClick={zoomReset}
+            title={`${t(locale, "zoomReset")} (Ctrl+0)`}
+          >
+            {t(locale, "zoomReset")}
           </button>
         </div>
 
@@ -1674,12 +1817,16 @@ function App() {
         <strong>{t(locale, "status")}:</strong> {status || "—"}
       </p>
 
-      <main className="canvas-pane">
+      <main className="canvas-pane" ref={canvasPaneRef}>
         <div className="canvas-stage">
         {render ? (
           <div
             className={`page-frame${drawMode || placeMode !== "none" ? " draw" : ""}${textBox ? " typing" : ""}`}
             ref={frameRef}
+            style={{
+              width: render.width * zoom,
+              height: render.height * zoom,
+            }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -1693,6 +1840,11 @@ function App() {
               alt={`Page ${page + 1}`}
               width={render.width}
               height={render.height}
+              style={{
+                width: render.width * zoom,
+                height: render.height * zoom,
+                maxWidth: "none",
+              }}
               src={`data:image/png;base64,${render.pngBase64}`}
               draggable={false}
             />
