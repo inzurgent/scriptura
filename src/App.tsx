@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { availableLocales, detectLocale, t, type Locale } from "./i18n";
 import "./App.css";
 
@@ -11,8 +12,8 @@ type AppInfo = {
   engines: {
     pdf: string;
     ocr: string;
-    scan_linux: string;
-    scan_windows: string;
+    scanLinux: string;
+    scanWindows: string;
   };
 };
 
@@ -21,6 +22,14 @@ type PageRender = {
   width: number;
   height: number;
   pngBase64: string;
+};
+
+type SearchHit = {
+  page: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
 };
 
 const FIXTURE_ROOT =
@@ -37,6 +46,14 @@ const FIXTURES = [
 ];
 
 const WORK = "/tmp/scriptura-ui-work";
+const RENDER_DPI = 144;
+const PDF_SCALE = 72 / RENDER_DPI;
+
+const OCR_LANG_OPTIONS = [
+  { value: "eng", label: "eng" },
+  { value: "deu", label: "deu" },
+  { value: "eng+deu", label: "eng+deu" },
+];
 
 function App() {
   const [locale, setLocale] = useState<Locale>(detectLocale);
@@ -47,28 +64,33 @@ function App() {
   const [render, setRender] = useState<PageRender | null>(null);
   const [needle, setNeedle] = useState("literally what he thinks");
   const [replacement, setReplacement] = useState("exactly what he believes");
+  const [findHits, setFindHits] = useState<SearchHit[]>([]);
+  const [ocrLang, setOcrLang] = useState("eng");
+  const [drawMode, setDrawMode] = useState(false);
+  const [stroke, setStroke] = useState<[number, number][]>([]);
+  const [drawing, setDrawing] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const frameRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     invoke<AppInfo>("app_info").then(setInfo).catch(console.error);
   }, []);
 
-  const refresh = useCallback(
-    async (docPath: string, pageIndex: number) => {
-      const count = await invoke<number>("pdf_page_count", { path: docPath });
-      setPageCount(count);
-      const safe = Math.min(pageIndex, Math.max(0, count - 1));
-      setPage(safe);
-      const img = await invoke<PageRender>("pdf_render_page", {
-        path: docPath,
-        page: safe,
-        dpi: 144,
-      });
-      setRender(img);
-    },
-    [],
-  );
+  const refresh = useCallback(async (docPath: string, pageIndex: number) => {
+    const count = await invoke<number>("pdf_page_count", { path: docPath });
+    setPageCount(count);
+    const safe = Math.min(pageIndex, Math.max(0, count - 1));
+    setPage(safe);
+    const img = await invoke<PageRender>("pdf_render_page", {
+      path: docPath,
+      page: safe,
+      dpi: RENDER_DPI,
+    });
+    setRender(img);
+    setFindHits([]);
+    setStroke([]);
+  }, []);
 
   async function openPath(docPath: string) {
     setBusy(true);
@@ -83,6 +105,24 @@ function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function openDialog() {
+    const selected = await open({
+      multiple: false,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
+    });
+    if (typeof selected === "string" && selected) {
+      await openPath(selected);
+    }
+  }
+
+  async function saveAsDialog(defaultPath: string): Promise<string | null> {
+    const selected = await save({
+      defaultPath,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
+    });
+    return selected ?? null;
   }
 
   async function withWork(label: string, fn: () => Promise<void>) {
@@ -100,25 +140,34 @@ function App() {
 
   async function applyEdit() {
     if (!path) return;
-    const out = `${WORK}/edited.pdf`;
+    const out =
+      (await saveAsDialog(`${WORK}/edited.pdf`)) ?? `${WORK}/edited.pdf`;
     await withWork("edit", async () => {
       await invoke("pdf_edit_text", {
-        req: {
-          path,
-          page,
-          needle,
-          replacement,
-          outPath: out,
-        },
+        req: { path, page, needle, replacement, outPath: out },
       });
       setPath(out);
       await refresh(out, page);
     });
   }
 
+  async function doFind() {
+    if (!path || !needle.trim()) return;
+    await withWork("find", async () => {
+      const hits = await invoke<SearchHit[]>("pdf_search_page", {
+        path,
+        page,
+        needle,
+      });
+      setFindHits(hits);
+      setStatus(`${hits.length} ${t(locale, "hits")}`);
+    });
+  }
+
   async function doHighlight() {
     if (!path) return;
-    const out = `${WORK}/highlight.pdf`;
+    const out =
+      (await saveAsDialog(`${WORK}/highlight.pdf`)) ?? `${WORK}/highlight.pdf`;
     await withWork("highlight", async () => {
       await invoke("pdf_annotate_highlight", {
         req: { path, page, needle, outPath: out },
@@ -130,7 +179,7 @@ function App() {
 
   async function doNote() {
     if (!path) return;
-    const out = `${WORK}/note.pdf`;
+    const out = (await saveAsDialog(`${WORK}/note.pdf`)) ?? `${WORK}/note.pdf`;
     await withWork("note", async () => {
       await invoke("pdf_annotate_note", {
         req: {
@@ -147,33 +196,57 @@ function App() {
     });
   }
 
-  async function doInk() {
-    if (!path) return;
-    const out = `${WORK}/ink.pdf`;
+  function clientToPdf(clientX: number, clientY: number): [number, number] | null {
+    const el = frameRef.current;
+    if (!el || !render) return null;
+    const rect = el.getBoundingClientRect();
+    const xCss = clientX - rect.left;
+    const yCss = clientY - rect.top;
+    const scaleX = render.width / rect.width;
+    const scaleY = render.height / rect.height;
+    const xPx = xCss * scaleX;
+    const yPx = yCss * scaleY;
+    return [xPx * PDF_SCALE, yPx * PDF_SCALE];
+  }
+
+  function onPointerDown(e: React.PointerEvent) {
+    if (!drawMode) return;
+    const pt = clientToPdf(e.clientX, e.clientY);
+    if (!pt) return;
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+    setDrawing(true);
+    setStroke([pt]);
+  }
+
+  function onPointerMove(e: React.PointerEvent) {
+    if (!drawMode || !drawing) return;
+    const pt = clientToPdf(e.clientX, e.clientY);
+    if (!pt) return;
+    setStroke((s) => [...s, pt]);
+  }
+
+  function onPointerUp() {
+    setDrawing(false);
+  }
+
+  async function commitFreehand() {
+    if (!path || stroke.length < 2) return;
+    const out = (await saveAsDialog(`${WORK}/ink.pdf`)) ?? `${WORK}/ink.pdf`;
     await withWork("ink", async () => {
       await invoke("pdf_annotate_ink", {
-        req: {
-          path,
-          page,
-          strokes: [
-            [
-              [120, 200],
-              [200, 260],
-              [280, 220],
-              [360, 280],
-            ],
-          ],
-          outPath: out,
-        },
+        req: { path, page, strokes: [stroke], outPath: out },
       });
       setPath(out);
+      setStroke([]);
+      setDrawMode(false);
       await refresh(out, page);
     });
   }
 
   async function doRotate() {
     if (!path) return;
-    const out = `${WORK}/rotated.pdf`;
+    const out =
+      (await saveAsDialog(`${WORK}/rotated.pdf`)) ?? `${WORK}/rotated.pdf`;
     await withWork("rotate", async () => {
       await invoke("pdf_page_ops", {
         req: {
@@ -193,7 +266,8 @@ function App() {
 
   async function doDelete() {
     if (!path || pageCount < 2) return;
-    const out = `${WORK}/deleted.pdf`;
+    const out =
+      (await saveAsDialog(`${WORK}/deleted.pdf`)) ?? `${WORK}/deleted.pdf`;
     await withWork("delete", async () => {
       await invoke("pdf_page_ops", {
         req: {
@@ -213,14 +287,14 @@ function App() {
 
   async function doOcr() {
     if (!path) return;
-    const out = `${WORK}/ocr.pdf`;
+    const out = (await saveAsDialog(`${WORK}/ocr.pdf`)) ?? `${WORK}/ocr.pdf`;
     await withWork("ocr", async () => {
       await invoke("ocr_ensure_packs");
       await invoke("ocr_make_searchable", {
         req: {
           inputPdf: path,
           outputPdf: out,
-          languages: "eng",
+          languages: ocrLang,
           dpi: 200,
         },
       });
@@ -230,15 +304,23 @@ function App() {
   }
 
   async function doImagesToPdf() {
-    const out = `${WORK}/from-images.pdf`;
+    const images = await open({
+      multiple: true,
+      filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
+    });
+    const list = Array.isArray(images)
+      ? images
+      : typeof images === "string"
+        ? [images]
+        : [
+            `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-1.png`,
+            `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-2.jpg`,
+          ];
+    if (!list.length) return;
+    const out =
+      (await saveAsDialog(`${WORK}/from-images.pdf`)) ?? `${WORK}/from-images.pdf`;
     await withWork("images", async () => {
-      await invoke("pdf_images_to_pdf", {
-        images: [
-          `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-1.png`,
-          `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-2.jpg`,
-        ],
-        outPath: out,
-      });
+      await invoke("pdf_images_to_pdf", { images: list, outPath: out });
       setPath(out);
       await refresh(out, 0);
     });
@@ -246,12 +328,18 @@ function App() {
 
   async function doMerge() {
     if (!path) return;
-    const out = `${WORK}/merged.pdf`;
+    const other = await open({
+      multiple: false,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
+    });
+    const second =
+      typeof other === "string"
+        ? other
+        : `${FIXTURE_ROOT}/07-page-ops/pages-b.pdf`;
+    const out =
+      (await saveAsDialog(`${WORK}/merged.pdf`)) ?? `${WORK}/merged.pdf`;
     await withWork("merge", async () => {
-      await invoke("pdf_merge", {
-        inputs: [path, `${FIXTURE_ROOT}/07-page-ops/pages-b.pdf`],
-        outPath: out,
-      });
+      await invoke("pdf_merge", { inputs: [path, second], outPath: out });
       setPath(out);
       await refresh(out, 0);
     });
@@ -268,6 +356,16 @@ function App() {
       setBusy(false);
     }
   }
+
+  const strokePath = stroke.length
+    ? stroke
+        .map(([x, y], i) => {
+          const px = x / PDF_SCALE;
+          const py = y / PDF_SCALE;
+          return `${i === 0 ? "M" : "L"}${px},${py}`;
+        })
+        .join(" ")
+    : "";
 
   return (
     <div className="layout">
@@ -314,20 +412,22 @@ function App() {
           </select>
         </label>
 
-        <label className="field">
-          Path
-          <input
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && path) openPath(path);
-            }}
-            placeholder="/path/to/file.pdf"
-          />
-        </label>
-        <button type="button" disabled={busy || !path} onClick={() => openPath(path)}>
-          {t(locale, "open")}
-        </button>
+        <div className="btn-row">
+          <button type="button" disabled={busy} onClick={openDialog}>
+            {t(locale, "open")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !path}
+            onClick={() => path && openPath(path)}
+          >
+            Reload
+          </button>
+        </div>
+
+        <p className="path-hint" title={path}>
+          {path || "—"}
+        </p>
 
         <h2>{t(locale, "findReplace")}</h2>
         <label className="field">
@@ -342,21 +442,49 @@ function App() {
           />
         </label>
         <div className="btn-row">
+          <button type="button" disabled={busy || !path} onClick={doFind}>
+            {t(locale, "find")}
+          </button>
           <button type="button" disabled={busy || !path} onClick={applyEdit}>
             {t(locale, "applyEdit")}
           </button>
+        </div>
+        <div className="btn-row">
           <button type="button" disabled={busy || !path} onClick={doHighlight}>
             {t(locale, "highlight")}
           </button>
-        </div>
-        <div className="btn-row">
           <button type="button" disabled={busy || !path} onClick={doNote}>
             {t(locale, "stickyNote")}
           </button>
-          <button type="button" disabled={busy || !path} onClick={doInk}>
-            {t(locale, "freehand")}
+        </div>
+
+        <h2>{t(locale, "freehand")}</h2>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={drawMode}
+            onChange={(e) => setDrawMode(e.target.checked)}
+            disabled={!path}
+          />
+          {t(locale, "freehandMode")}
+        </label>
+        <div className="btn-row">
+          <button
+            type="button"
+            disabled={busy || stroke.length < 2}
+            onClick={commitFreehand}
+          >
+            {t(locale, "freehandCommit")}
+          </button>
+          <button
+            type="button"
+            disabled={!stroke.length}
+            onClick={() => setStroke([])}
+          >
+            {t(locale, "freehandClear")}
           </button>
         </div>
+
         <div className="btn-row">
           <button type="button" disabled={busy || !path} onClick={doRotate}>
             {t(locale, "rotate")}
@@ -369,6 +497,20 @@ function App() {
             {t(locale, "deletePage")}
           </button>
         </div>
+
+        <label className="field">
+          {t(locale, "ocrLang")}
+          <select
+            value={ocrLang}
+            onChange={(e) => setOcrLang(e.target.value)}
+          >
+            {OCR_LANG_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="btn-row">
           <button type="button" disabled={busy || !path} onClick={doOcr}>
             {t(locale, "ocr")}
@@ -407,14 +549,37 @@ function App() {
           </button>
         </div>
         {render ? (
-          <div className="page-frame">
+          <div
+            className={`page-frame${drawMode ? " draw" : ""}`}
+            ref={frameRef}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerLeave={onPointerUp}
+          >
             <img
               className="page-image"
               alt={`Page ${page + 1}`}
               width={render.width}
               height={render.height}
               src={`data:image/png;base64,${render.pngBase64}`}
+              draggable={false}
             />
+            <svg className="overlay" viewBox={`0 0 ${render.width} ${render.height}`}>
+              {findHits.map((h, i) => (
+                <rect
+                  key={i}
+                  x={h.x0 / PDF_SCALE}
+                  y={h.y0 / PDF_SCALE}
+                  width={(h.x1 - h.x0) / PDF_SCALE}
+                  height={(h.y1 - h.y0) / PDF_SCALE}
+                  className="hit"
+                />
+              ))}
+              {strokePath ? (
+                <path d={strokePath} className="ink-preview" fill="none" />
+              ) : null}
+            </svg>
           </div>
         ) : (
           <p className="empty">{t(locale, "noDoc")}</p>

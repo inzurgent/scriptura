@@ -5,7 +5,7 @@ pub mod scan;
 use ocr::{OcrRequest, TessdataStatus};
 use pdf::{
     AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest, PageOpsRequest,
-    PageRender,
+    PageRender, SearchHit,
 };
 use serde::Serialize;
 
@@ -56,6 +56,11 @@ fn pdf_page_count(path: String) -> Result<u32, String> {
 #[tauri::command]
 fn pdf_page_text(path: String, page: u32) -> Result<String, String> {
     pdf::page_text(&path, page).map_err(err_str)
+}
+
+#[tauri::command]
+fn pdf_search_page(path: String, page: u32, needle: String) -> Result<Vec<SearchHit>, String> {
+    pdf::search_page(&path, page, &needle).map_err(err_str)
 }
 
 #[tauri::command]
@@ -122,10 +127,12 @@ fn scan_list_devices() -> Result<Vec<String>, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             app_info,
             pdf_page_count,
             pdf_page_text,
+            pdf_search_page,
             pdf_render_page,
             pdf_edit_text,
             pdf_merge,

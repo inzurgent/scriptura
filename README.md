@@ -6,6 +6,8 @@ Fast viewing, **real base-content text editing**, page organize, **images→PDF 
 
 **Stack:** Tauri 2 + Rust core + **MuPDF** (AGPL) + **Tesseract** (external process) + SANE/WIA (scan stubbed until device tests).
 
+**Repository:** https://github.com/inzurgent/scriptura
+
 ## Status
 
 MVP core in progress:
@@ -16,6 +18,7 @@ MVP core in progress:
 - [x] Page ops (rotate / delete / reorder / merge) + images→PDF
 - [x] Annotations: highlight, sticky note, freehand ink
 - [x] UI i18n **en** / **de**
+- [x] File open/save dialogs, find-on-page highlights, OCR lang picker, canvas freehand
 - [ ] Hardware SANE/WIA scan
 - [ ] Flatpak + Windows packaging
 

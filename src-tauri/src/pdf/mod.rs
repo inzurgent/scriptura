@@ -13,6 +13,16 @@ pub struct PageRender {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub page: u32,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EditTextRequest {
     pub path: String,
     pub page: u32,
@@ -107,6 +117,28 @@ mod engine {
         let doc = PdfDocument::open(path).map_err(map_err)?;
         let p = doc.load_page(page as i32).map_err(map_err)?;
         p.text(TextExtractOptions::default()).map_err(map_err)
+    }
+
+    pub fn search_page(path: &str, page: u32, needle: &str) -> Result<Vec<SearchHit>, PdfError> {
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        let doc = PdfDocument::open(path).map_err(map_err)?;
+        let p = doc.load_page(page as i32).map_err(map_err)?;
+        let hits = p.search(needle, 64).map_err(map_err)?;
+        Ok(hits
+            .iter()
+            .map(|q| {
+                let r = Rect::from(q.clone());
+                SearchHit {
+                    page,
+                    x0: r.x0,
+                    y0: r.y0,
+                    x1: r.x1,
+                    y1: r.y1,
+                }
+            })
+            .collect())
     }
 
     pub fn render_page(path: &str, page: u32, dpi: f32) -> Result<PageRender, PdfError> {
@@ -313,6 +345,9 @@ mod stubs {
         Err(PdfError::EngineDisabled)
     }
     pub fn page_text(_: &str, _: u32) -> Result<String, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn search_page(_: &str, _: u32, _: &str) -> Result<Vec<SearchHit>, PdfError> {
         Err(PdfError::EngineDisabled)
     }
     pub fn render_page(_: &str, _: u32, _: f32) -> Result<PageRender, PdfError> {

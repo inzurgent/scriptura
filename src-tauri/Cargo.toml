@@ -5,7 +5,7 @@ description = "Scriptura — AGPL open-source PDF editor (Linux Flatpak + Window
 authors = ["Scriptura contributors"]
 edition = "2021"
 license = "AGPL-3.0-only"
-repository = ""
+repository = "https://github.com/inzurgent/scriptura"
 rust-version = "1.87"
 
 [lib]
@@ -31,6 +31,7 @@ dirs = "6"
 
 # MuPDF (AGPL). Tesseract stays an external process — do not enable mupdf tesseract feature.
 mupdf = { version = "0.8", default-features = false, features = ["system-fonts", "base14-fonts"], optional = true }
+tauri-plugin-dialog = "2"
 
 [features]
 default = ["pdf-engine"]
