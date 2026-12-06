@@ -41,6 +41,18 @@ pub struct TextHit {
     pub x1: f32,
     pub y1: f32,
     pub fontsize: f32,
+    /// When set, this hit is a FreeText text-box annotation (border+text = one object).
+    #[serde(default)]
+    pub annot_xref: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfRect {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,9 +64,15 @@ pub struct ReplaceTextAtRequest {
     pub y0: f32,
     pub x1: f32,
     pub y1: f32,
-    /// Empty string deletes (redact only).
+    /// Empty string deletes (redact only / delete FreeText).
     pub replacement: String,
     pub fontsize: Option<f32>,
+    /// When set, edit/delete only this FreeText annotation (not page content).
+    #[serde(default)]
+    pub annot_xref: Option<i32>,
+    /// Extra content-stream runs to redact with the primary rect (multi-select edit).
+    #[serde(default)]
+    pub redact_rects: Vec<PdfRect>,
     pub out_path: String,
 }
 
@@ -152,10 +170,12 @@ pub enum PdfError {
 mod engine {
     use super::*;
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+    use mupdf::color::AnnotationColor;
     use mupdf::pdf::{
-        InsertImageOptions, InsertPdfOptions, PageImageSource, PdfDocument, PdfPage,
+        InsertImageOptions, InsertPdfOptions, PageImageSource, PdfAnnotationType, PdfDocument,
+        PdfPage,
     };
-    use mupdf::shape::{Shape, TextOptions, TextboxOptions};
+    use mupdf::shape::{Shape, TextOptions};
     use mupdf::text_page::TextBlockContent;
     use mupdf::{
         Colorspace, Image, ImageFormat, Matrix, Point, Rect, Size, TextExtractOptions,
@@ -253,38 +273,77 @@ mod engine {
         replace_text_in_doc(
             &mut doc,
             req.page,
-            rect,
+            &[rect],
             &req.replacement,
             Some(fontsize),
             &req.out_path,
         )
     }
 
+    fn normalize_rect(r: Rect) -> Rect {
+        Rect::new(
+            r.x0.min(r.x1),
+            r.y0.min(r.y1),
+            r.x0.max(r.x1),
+            r.y0.max(r.y1),
+        )
+    }
+
     fn replace_text_in_doc(
         doc: &mut PdfDocument,
         page: u32,
-        rect: Rect,
+        rects: &[Rect],
         replacement: &str,
         fontsize: Option<f32>,
         out_path: &str,
     ) -> Result<(), PdfError> {
+        let mut cleaned: Vec<Rect> = rects
+            .iter()
+            .map(|r| normalize_rect(*r))
+            .filter(|r| (r.x1 - r.x0).abs() >= 0.5 && (r.y1 - r.y0).abs() >= 0.5)
+            .collect();
+        if cleaned.is_empty() {
+            return Err(PdfError::Message("replace rect is empty".into()));
+        }
+        // Deduplicate near-identical rects from overlapping word hits.
+        cleaned.sort_by(|a, b| {
+            a.x0
+                .partial_cmp(&b.x0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(
+                    a.y0
+                        .partial_cmp(&b.y0)
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                )
+        });
+
         let page_obj = doc.load_page(page as i32).map_err(map_err)?;
         let mut pdf_page = PdfPage::try_from(page_obj).map_err(map_err)?;
-        pdf_page.add_redact_annotation(rect).map_err(map_err)?;
+        for r in &cleaned {
+            pdf_page.add_redact_annotation(*r).map_err(map_err)?;
+        }
         pdf_page.apply_redactions().map_err(map_err)?;
         drop(pdf_page);
 
         if !replacement.is_empty() {
             let mut pdf_page = doc.load_pdf_page(page as i32).map_err(map_err)?;
             let mut shape = Shape::new(&mut pdf_page).map_err(map_err)?;
-            // Point insert is reliable for short replacements; textbox can no-op on overflow.
+            let union = cleaned.iter().fold(cleaned[0], |acc, r| {
+                Rect::new(
+                    acc.x0.min(r.x0),
+                    acc.y0.min(r.y0),
+                    acc.x1.max(r.x1),
+                    acc.y1.max(r.y1),
+                )
+            });
             let fs = fontsize
-                .unwrap_or_else(|| ((rect.y1 - rect.y0).abs() * 0.85).clamp(6.0, 72.0));
+                .unwrap_or_else(|| ((union.y1 - union.y0).abs() * 0.85).clamp(6.0, 72.0));
             let opts = TextOptions {
                 fontsize: fs,
                 ..Default::default()
             };
-            let insert_at = Point::new(rect.x0, rect.y1 - 1.0);
+            // One insert for the whole selection, baseline of the top-left run.
+            let insert_at = Point::new(union.x0, union.y1 - 1.0);
             shape
                 .insert_text(insert_at, replacement, &opts)
                 .map_err(map_err)?;
@@ -312,9 +371,61 @@ mod engine {
                     x1: b.x1,
                     y1: b.y1,
                     fontsize: b.height().abs().clamp(6.0, 72.0),
+                    annot_xref: None,
                 }
             })
             .collect())
+    }
+
+    fn hit_freetext_at(
+        path: &str,
+        page: u32,
+        x: f32,
+        y: f32,
+    ) -> Result<Option<TextHit>, PdfError> {
+        let doc = PdfDocument::open(path).map_err(map_err)?;
+        let pdf_page = doc.load_pdf_page(page as i32).map_err(map_err)?;
+        let mut best: Option<(f32, TextHit)> = None;
+        for annot in pdf_page.annotations() {
+            let Ok(PdfAnnotationType::FreeText) = annot.r#type() else {
+                continue;
+            };
+            let Ok(rect) = annot.rect() else {
+                continue;
+            };
+            if !rect.contains(x, y) {
+                continue;
+            }
+            let area = (rect.x1 - rect.x0).abs() * (rect.y1 - rect.y0).abs();
+            let text = annot
+                .contents()
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+                .to_string();
+            let fontsize = annot
+                .default_appearance()
+                .ok()
+                .flatten()
+                .map(|da| da.size)
+                .unwrap_or(12.0)
+                .clamp(6.0, 72.0);
+            let xref = annot.xref().ok();
+            let hit = TextHit {
+                page,
+                text,
+                x0: rect.x0,
+                y0: rect.y0,
+                x1: rect.x1,
+                y1: rect.y1,
+                fontsize,
+                annot_xref: xref,
+            };
+            if best.as_ref().map(|(a, _)| area < *a).unwrap_or(true) {
+                best = Some((area, hit));
+            }
+        }
+        Ok(best.map(|(_, h)| h))
     }
 
     pub fn hit_test_text(
@@ -323,13 +434,32 @@ mod engine {
         x: f32,
         y: f32,
     ) -> Result<Option<TextHit>, PdfError> {
-        let pad = 3.0_f32;
+        // FreeText text boxes are one object (border + text) — prefer them over
+        // content-stream words that may appear inside the appearance.
+        if let Some(box_hit) = hit_freetext_at(path, page, x, y)? {
+            return Ok(Some(box_hit));
+        }
+
+        let pad = 2.0_f32;
         let words = page_words(path, page)?;
+        // Smallest containing word = the clicked run only (not a neighbor).
+        let mut best_word: Option<(f32, TextHit)> = None;
         for w in &words {
             let expanded = Rect::new(w.x0 - pad, w.y0 - pad, w.x1 + pad, w.y1 + pad);
-            if expanded.contains(x, y) {
-                return Ok(Some(w.clone()));
+            if !expanded.contains(x, y) {
+                continue;
             }
+            let area = (w.x1 - w.x0).abs() * (w.y1 - w.y0).abs();
+            if best_word
+                .as_ref()
+                .map(|(a, _)| area < *a)
+                .unwrap_or(true)
+            {
+                best_word = Some((area, w.clone()));
+            }
+        }
+        if let Some((_, hit)) = best_word {
+            return Ok(Some(hit));
         }
 
         let doc = PdfDocument::open(path).map_err(map_err)?;
@@ -337,6 +467,7 @@ mod engine {
         let tp = p
             .to_text_page(TextPageFlags::empty())
             .map_err(map_err)?;
+        let mut best_line: Option<(f32, TextHit)> = None;
         for block in tp.structured().blocks {
             let TextBlockContent::Text { lines } = block.content else {
                 continue;
@@ -347,38 +478,132 @@ mod engine {
                 }
                 let b = line.bounds;
                 let expanded = Rect::new(b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad);
-                if expanded.contains(x, y) {
-                    let fontsize = line
-                        .chars
-                        .first()
-                        .map(|c| c.size)
-                        .unwrap_or_else(|| b.height().abs())
-                        .clamp(6.0, 72.0);
-                    return Ok(Some(TextHit {
-                        page,
-                        text: line.text,
-                        x0: b.x0,
-                        y0: b.y0,
-                        x1: b.x1,
-                        y1: b.y1,
-                        fontsize,
-                    }));
+                if !expanded.contains(x, y) {
+                    continue;
+                }
+                let fontsize = line
+                    .chars
+                    .first()
+                    .map(|c| c.size)
+                    .unwrap_or_else(|| b.height().abs())
+                    .clamp(6.0, 72.0);
+                let area = (b.x1 - b.x0).abs() * (b.y1 - b.y0).abs();
+                let hit = TextHit {
+                    page,
+                    text: line.text,
+                    x0: b.x0,
+                    y0: b.y0,
+                    x1: b.x1,
+                    y1: b.y1,
+                    fontsize,
+                    annot_xref: None,
+                };
+                if best_line
+                    .as_ref()
+                    .map(|(a, _)| area < *a)
+                    .unwrap_or(true)
+                {
+                    best_line = Some((area, hit));
                 }
             }
         }
-        Ok(None)
+        Ok(best_line.map(|(_, h)| h))
+    }
+
+    fn replace_freetext_annot(
+        doc: &mut PdfDocument,
+        page: u32,
+        xref: i32,
+        rect: Rect,
+        replacement: &str,
+        fontsize: Option<f32>,
+        out_path: &str,
+    ) -> Result<(), PdfError> {
+        let mut pdf_page = doc.load_pdf_page(page as i32).map_err(map_err)?;
+        let mut target = None;
+        for annot in pdf_page.annotations() {
+            if annot.xref().ok() == Some(xref) {
+                target = Some(annot);
+                break;
+            }
+        }
+        let Some(mut annot) = target else {
+            return Err(PdfError::Message(format!(
+                "FreeText annotation xref {xref} not found"
+            )));
+        };
+        if !matches!(annot.r#type().ok(), Some(PdfAnnotationType::FreeText)) {
+            return Err(PdfError::Message(format!(
+                "annotation xref {xref} is not FreeText"
+            )));
+        }
+
+        if replacement.trim().is_empty() {
+            pdf_page.delete_annotation(annot).map_err(map_err)?;
+            ensure_parent(out_path)?;
+            doc.save(out_path).map_err(map_err)?;
+            return Ok(());
+        }
+
+        let fs = fontsize.unwrap_or(12.0).clamp(4.0, 144.0);
+        annot.set_rect(rect).map_err(map_err)?;
+        annot.set_contents(replacement).map_err(map_err)?;
+        annot
+            .set_default_appearance(
+                "Helv",
+                fs,
+                Some(AnnotationColor::Rgb {
+                    red: 0.0,
+                    green: 0.0,
+                    blue: 0.0,
+                }),
+            )
+            .map_err(map_err)?;
+        annot.set_border_width(1.0).map_err(map_err)?;
+        annot
+            .set_color(AnnotationColor::Rgb {
+                red: 0.0,
+                green: 0.0,
+                blue: 0.0,
+            })
+            .map_err(map_err)?;
+        annot.update().map_err(map_err)?;
+        pdf_page.update().map_err(map_err)?;
+        ensure_parent(out_path)?;
+        doc.save(out_path).map_err(map_err)
     }
 
     pub fn replace_text_at(req: &ReplaceTextAtRequest) -> Result<(), PdfError> {
-        let rect = Rect::new(req.x0, req.y0, req.x1, req.y1);
-        if rect.is_empty() {
+        let rect = Rect::new(
+            req.x0.min(req.x1),
+            req.y0.min(req.y1),
+            req.x0.max(req.x1),
+            req.y0.max(req.y1),
+        );
+        if (rect.x1 - rect.x0).abs() < 0.5 || (rect.y1 - rect.y0).abs() < 0.5 {
             return Err(PdfError::Message("replace rect is empty".into()));
         }
         let mut doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        if let Some(xref) = req.annot_xref {
+            return replace_freetext_annot(
+                &mut doc,
+                req.page,
+                xref,
+                rect,
+                &req.replacement,
+                req.fontsize,
+                &req.out_path,
+            );
+        }
+        // Content-stream run(s) only: redact exact hit rects so neighbors stay.
+        let mut rects = vec![rect];
+        for r in &req.redact_rects {
+            rects.push(Rect::new(r.x0, r.y0, r.x1, r.y1));
+        }
         replace_text_in_doc(
             &mut doc,
             req.page,
-            rect,
+            &rects,
             &req.replacement,
             req.fontsize,
             &req.out_path,
@@ -503,19 +728,37 @@ mod engine {
         let mut doc = PdfDocument::open(&req.path).map_err(map_err)?;
         let mut pdf_page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
         let fontsize = req.fontsize.unwrap_or(12.0).clamp(4.0, 144.0);
-        let mut shape = Shape::new(&mut pdf_page).map_err(map_err)?;
         match (req.width, req.height) {
             (Some(w), Some(h)) if w > 1.0 && h > 1.0 => {
+                // FreeText annotation = one object (border + text) for select/edit/delete.
                 let rect = Rect::new(req.x, req.y, req.x + w, req.y + h);
-                let opts = TextboxOptions {
-                    fontsize,
-                    ..Default::default()
-                };
-                shape
-                    .insert_textbox(rect, &req.text, &opts)
+                let mut annot = pdf_page
+                    .add_free_text_annotation(rect, &req.text)
                     .map_err(map_err)?;
+                annot
+                    .set_default_appearance(
+                        "Helv",
+                        fontsize,
+                        Some(AnnotationColor::Rgb {
+                            red: 0.0,
+                            green: 0.0,
+                            blue: 0.0,
+                        }),
+                    )
+                    .map_err(map_err)?;
+                annot.set_border_width(1.0).map_err(map_err)?;
+                annot
+                    .set_color(AnnotationColor::Rgb {
+                        red: 0.0,
+                        green: 0.0,
+                        blue: 0.0,
+                    })
+                    .map_err(map_err)?;
+                annot.update().map_err(map_err)?;
+                pdf_page.update().map_err(map_err)?;
             }
             _ => {
+                let mut shape = Shape::new(&mut pdf_page).map_err(map_err)?;
                 let opts = TextOptions {
                     fontsize,
                     ..Default::default()
@@ -523,9 +766,9 @@ mod engine {
                 shape
                     .insert_text(Point::new(req.x, req.y), &req.text, &opts)
                     .map_err(map_err)?;
+                shape.commit(&mut doc, true).map_err(map_err)?;
             }
         }
-        shape.commit(&mut doc, true).map_err(map_err)?;
         ensure_parent(&req.out_path)?;
         doc.save(&req.out_path).map_err(map_err)
     }

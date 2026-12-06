@@ -159,12 +159,57 @@ fn main() -> ExitCode {
         inserted_box.to_str().unwrap(),
     )
     .expect("insert_textbox");
-    let btext = scriptura_lib_smoke::text(inserted_box.to_str().unwrap(), 0).expect("textbox text");
+    // FreeText box: hit-test the object (border+text), not page content stream.
+    let box_hit = scriptura_lib_smoke::hit_test(
+        inserted_box.to_str().unwrap(),
+        0,
+        100.0,
+        520.0,
+    )
+    .expect("textbox hit_test")
+    .expect("expected FreeText text box hit");
     assert!(
-        btext.contains("Scriptura text box region"),
-        "textbox text missing: {btext}"
+        box_hit.0.contains("Scriptura text box region"),
+        "textbox contents missing: {:?}",
+        box_hit.0
     );
-    println!("insert_textbox ok");
+    println!("insert_textbox ok (FreeText)");
+
+    let box_edited = out.join("edit-textbox.pdf");
+    assert!(
+        box_hit.6.is_some(),
+        "expected FreeText annot_xref on text box hit"
+    );
+    scriptura_lib_smoke::replace_at_ex(
+        inserted_box.to_str().unwrap(),
+        0,
+        box_hit.1,
+        box_hit.2,
+        box_hit.3,
+        box_hit.4,
+        "Scriptura box edited",
+        Some(box_hit.5),
+        box_hit.6,
+        &[],
+        box_edited.to_str().unwrap(),
+    )
+    .expect("edit_textbox");
+    // Content-stream letter text must survive FreeText-only edit.
+    let letter_after = scriptura_lib_smoke::text(box_edited.to_str().unwrap(), 0)
+        .expect("letter after box edit");
+    assert!(
+        !letter_after.is_empty(),
+        "scoped FreeText edit wiped page text"
+    );
+    let box_hit2 = scriptura_lib_smoke::hit_test(box_edited.to_str().unwrap(), 0, 100.0, 520.0)
+        .expect("textbox hit after edit")
+        .expect("edited FreeText hit");
+    assert!(
+        box_hit2.0.contains("Scriptura box edited"),
+        "edited box missing: {:?}",
+        box_hit2.0
+    );
+    println!("edit_textbox scoped ok");
 
     let words = scriptura_lib_smoke::page_words(letter.to_str().unwrap(), 0).expect("page_words");
     assert!(!words.is_empty(), "expected words on letter page");
@@ -316,7 +361,7 @@ fn main() -> ExitCode {
 mod scriptura_lib_smoke {
     use scriptura_lib::pdf::{
         self, AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest,
-        InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, PageOpsRequest,
+        InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, PageOpsRequest, PdfRect,
         ReplaceTextAtRequest,
     };
     use scriptura_lib::ocr::{self, OcrRequest};
@@ -440,10 +485,10 @@ mod scriptura_lib_smoke {
         page: u32,
         x: f32,
         y: f32,
-    ) -> Result<Option<(String, f32, f32, f32, f32, f32)>, String> {
+    ) -> Result<Option<(String, f32, f32, f32, f32, f32, Option<i32>)>, String> {
         Ok(pdf::hit_test_text(path, page, x, y)
             .map_err(|e| e.to_string())?
-            .map(|h| (h.text, h.x0, h.y0, h.x1, h.y1, h.fontsize)))
+            .map(|h| (h.text, h.x0, h.y0, h.x1, h.y1, h.fontsize, h.annot_xref)))
     }
     pub fn replace_at(
         path: &str,
@@ -456,6 +501,23 @@ mod scriptura_lib_smoke {
         fontsize: Option<f32>,
         out: &str,
     ) -> Result<(), String> {
+        replace_at_ex(
+            path, page, x0, y0, x1, y1, replacement, fontsize, None, &[], out,
+        )
+    }
+    pub fn replace_at_ex(
+        path: &str,
+        page: u32,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        replacement: &str,
+        fontsize: Option<f32>,
+        annot_xref: Option<i32>,
+        redact_rects: &[[f32; 4]],
+        out: &str,
+    ) -> Result<(), String> {
         pdf::replace_text_at(&ReplaceTextAtRequest {
             path: path.into(),
             page,
@@ -465,6 +527,16 @@ mod scriptura_lib_smoke {
             y1,
             replacement: replacement.into(),
             fontsize,
+            annot_xref,
+            redact_rects: redact_rects
+                .iter()
+                .map(|r| PdfRect {
+                    x0: r[0],
+                    y0: r[1],
+                    x1: r[2],
+                    y1: r[3],
+                })
+                .collect(),
             out_path: out.into(),
         })
         .map_err(|e| e.to_string())

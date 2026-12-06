@@ -55,6 +55,8 @@ type TextHit = {
   x1: number;
   y1: number;
   fontsize: number;
+  /** FreeText text-box annotation (border + text = one object). */
+  annotXref?: number | null;
 };
 
 function rectsOverlap(
@@ -172,12 +174,10 @@ function App() {
     w: number;
     h: number;
   } | null>(null);
-  /** When set, Apply/Delete replace existing text at this rect instead of inserting. */
+  /** When set, Apply/Delete replace existing text at these rects instead of inserting. */
   const [editTarget, setEditTarget] = useState<{
-    x0: number;
-    y0: number;
-    x1: number;
-    y1: number;
+    rects: { x0: number; y0: number; x1: number; y1: number }[];
+    annotXref?: number | null;
   } | null>(null);
   const [boxText, setBoxText] = useState("");
   const [pageWords, setPageWords] = useState<TextHit[]>([]);
@@ -616,55 +616,120 @@ function App() {
     setStatus(t(locale, "insertTextDragHint"));
   }
 
-  function beginExistingTextEdit(hit: {
-    text: string;
-    x0: number;
-    y0: number;
-    x1: number;
-    y1: number;
-    fontsize: number;
-  }) {
+  function unionHits(
+    hits: { x0: number; y0: number; x1: number; y1: number }[],
+  ): { x0: number; y0: number; x1: number; y1: number } {
+    return hits.reduce(
+      (acc, h) => ({
+        x0: Math.min(acc.x0, h.x0, h.x1),
+        y0: Math.min(acc.y0, h.y0, h.y1),
+        x1: Math.max(acc.x1, h.x0, h.x1),
+        y1: Math.max(acc.y1, h.y0, h.y1),
+      }),
+      {
+        x0: Math.min(hits[0].x0, hits[0].x1),
+        y0: Math.min(hits[0].y0, hits[0].y1),
+        x1: Math.max(hits[0].x0, hits[0].x1),
+        y1: Math.max(hits[0].y0, hits[0].y1),
+      },
+    );
+  }
+
+  /** Double-click / FreeText: edit only the hit-tested object. */
+  function beginExistingTextEdit(hit: TextHit) {
     setDrawMode(false);
     setPlaceMode("none");
     setTextDrag(null);
+    setSelectedWords([]);
     const fs = Math.round(hit.fontsize) || 12;
-    const box = fitTextOverlayBox(hit.text, fs, hit);
-    // Redact the real glyph bounds; overlay can be wider for readability.
-    setEditTarget({
+    const exact = {
       x0: Math.min(hit.x0, hit.x1),
       y0: Math.min(hit.y0, hit.y1),
       x1: Math.max(hit.x0, hit.x1),
       y1: Math.max(hit.y0, hit.y1),
+    };
+    // FreeText box: keep the annotation rect as the object bounds.
+    const box = hit.annotXref
+      ? {
+          x: exact.x0,
+          y: exact.y0,
+          w: Math.max(exact.x1 - exact.x0, fs * 4),
+          h: Math.max(exact.y1 - exact.y0, fs * 1.35),
+        }
+      : fitTextOverlayBox(hit.text, fs, exact);
+    setEditTarget({
+      rects: [exact],
+      annotXref: hit.annotXref ?? null,
     });
     setTextBox(box);
     setBoxText(hit.text);
     setInsertFontSize(fs);
-    setStatus(t(locale, "editTextHint"));
+    setStatus(
+      hit.annotXref
+        ? t(locale, "editTextBoxHint")
+        : t(locale, "editTextHint"),
+    );
+  }
+
+  /** Drag-select: one edit field covering the whole selection. */
+  function beginSelectionEdit(words: TextHit[]) {
+    if (!words.length) return;
+    setDrawMode(false);
+    setPlaceMode("none");
+    setTextDrag(null);
+    const fs =
+      Math.round(
+        words.reduce((s, w) => s + (w.fontsize || 12), 0) / words.length,
+      ) || 12;
+    const rects = words.map((w) => ({
+      x0: Math.min(w.x0, w.x1),
+      y0: Math.min(w.y0, w.y1),
+      x1: Math.max(w.x0, w.x1),
+      y1: Math.max(w.y0, w.y1),
+    }));
+    const uni = unionHits(rects);
+    const text = selectionText(words);
+    const box = fitTextOverlayBox(text, fs, uni);
+    setEditTarget({ rects, annotXref: null });
+    setTextBox(box);
+    setBoxText(text);
+    setInsertFontSize(fs);
+    setSelectedWords(words);
+    setStatus(
+      words.length > 1
+        ? t(locale, "editSelectionHint")
+        : t(locale, "editTextHint"),
+    );
   }
 
   async function commitTextBox() {
     if (!path || !textBox) return;
     if (editTarget) {
-      // Empty content while editing = delete the run.
+      // Empty content while editing = delete the run(s) / FreeText.
       if (!boxText.trim()) {
         await deleteTextBox();
         return;
       }
+      const primary = editTarget.rects[0];
+      const extra = editTarget.rects.slice(1);
       await applyMutation("edit-text", async (out) => {
         await invoke("pdf_replace_text_at", {
           req: {
             path,
             page,
-            x0: editTarget.x0,
-            y0: editTarget.y0,
-            x1: editTarget.x1,
-            y1: editTarget.y1,
+            x0: primary.x0,
+            y0: primary.y0,
+            x1: primary.x1,
+            y1: primary.y1,
             replacement: boxText,
             fontsize: insertFontSize,
+            annotXref: editTarget.annotXref ?? null,
+            redactRects: extra,
             outPath: out,
           },
         });
         clearTextBoxUi();
+        setSelectedWords([]);
         setPlaceMode("none");
       });
       return;
@@ -697,21 +762,26 @@ function App() {
 
   async function deleteTextBox() {
     if (!path || !editTarget) return;
+    const primary = editTarget.rects[0];
+    const extra = editTarget.rects.slice(1);
     await applyMutation("delete-text", async (out) => {
       await invoke("pdf_replace_text_at", {
         req: {
           path,
           page,
-          x0: editTarget.x0,
-          y0: editTarget.y0,
-          x1: editTarget.x1,
-          y1: editTarget.y1,
+          x0: primary.x0,
+          y0: primary.y0,
+          x1: primary.x1,
+          y1: primary.y1,
           replacement: "",
           fontsize: insertFontSize,
+          annotXref: editTarget.annotXref ?? null,
+          redactRects: extra,
           outPath: out,
         },
       });
       clearTextBoxUi();
+      setSelectedWords([]);
       setPlaceMode("none");
     });
   }
@@ -756,9 +826,22 @@ function App() {
     if (placeMode === "text" || placeMode === "image" || drawMode) return;
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
-    setSelectedWords([]);
     setSelectDrag(null);
+    // If a multi-run selection is active and the click is inside it, edit as one.
+    if (selectedWords.length > 1) {
+      const uni = unionHits(selectedWords);
+      if (
+        pt[0] >= uni.x0 &&
+        pt[0] <= uni.x1 &&
+        pt[1] >= uni.y0 &&
+        pt[1] <= uni.y1
+      ) {
+        beginSelectionEdit(selectedWords);
+        return;
+      }
+    }
     try {
+      // Scoped: only the hit-tested FreeText box or content run.
       const hit = await invoke<TextHit | null>("pdf_hit_test_text", {
         path,
         page,
@@ -892,7 +975,10 @@ function App() {
         y1: box.y + box.h,
       });
       setSelectedWords(words);
-      if (words.length) {
+      if (words.length > 1) {
+        // Multi-run highlight → one edit field for the whole selection.
+        beginSelectionEdit(words);
+      } else if (words.length === 1) {
         setStatus(
           `${words.length} · ${selectionText(words).slice(0, 60)}`,
         );

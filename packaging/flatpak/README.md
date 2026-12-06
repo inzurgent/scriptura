@@ -12,7 +12,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## Download (Bazzite)
 
-**Current:** [`flatpak-bazzite-13`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-13)
+**Current:** [`flatpak-bazzite-14`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-14)
 
 ### Required reinstall (finish-args do not update in place)
 
@@ -20,7 +20,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-13/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-14/org.scriptura.Scriptura.flatpak
 
 # REQUIRED — clear overrides + remove old build so new finish-args apply
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
@@ -45,7 +45,8 @@ On launch, stderr should show:
 
 **Should not** show `stdbuf: failed to run command 'filter_stderr'` (fixed in bazzite-12).  
 **Should not** spam `Gtk-WARNING **: Failed to measure available space` for `/run/media/...`.  
-**bazzite-13:** drag-and-drop opens PDFs (needs `--filesystem=host` — WebKit DnD gives host `file://` paths, not portal FileTransfer).
+**bazzite-13:** drag-and-drop opens PDFs (needs `--filesystem=host` — WebKit DnD gives host `file://` paths, not portal FileTransfer).  
+**bazzite-14:** text boxes are one FreeText object (border+text); double-click edits only the hit run/box; multi-select opens one edit field for the whole selection.
 
 ## Display / crash / warning history
 
