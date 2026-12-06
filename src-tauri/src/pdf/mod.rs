@@ -33,6 +33,33 @@ pub struct EditTextRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TextHit {
+    pub page: u32,
+    pub text: String,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub fontsize: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceTextAtRequest {
+    pub path: String,
+    pub page: u32,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    /// Empty string deletes (redact only).
+    pub replacement: String,
+    pub fontsize: Option<f32>,
+    pub out_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AnnotHighlightRequest {
     pub path: String,
     pub page: u32,
@@ -129,6 +156,7 @@ mod engine {
         InsertImageOptions, InsertPdfOptions, PageImageSource, PdfDocument, PdfPage,
     };
     use mupdf::shape::{Shape, TextOptions, TextboxOptions};
+    use mupdf::text_page::TextBlockContent;
     use mupdf::{
         Colorspace, Image, ImageFormat, Matrix, Point, Rect, Size, TextExtractOptions,
         TextPageFlags,
@@ -222,28 +250,139 @@ mod engine {
         let quad = hits[0].clone();
         let rect = Rect::from(quad);
         let fontsize = ((rect.y1 - rect.y0).abs() * 0.85).clamp(6.0, 72.0);
-        let insert_at = Point::new(rect.x0, rect.y1 - 1.0);
+        replace_text_in_doc(
+            &mut doc,
+            req.page,
+            rect,
+            &req.replacement,
+            Some(fontsize),
+            &req.out_path,
+        )
+    }
 
-        let mut pdf_page = PdfPage::try_from(page).map_err(map_err)?;
-        pdf_page
-            .add_redact_annotation(rect)
-            .map_err(map_err)?;
+    fn replace_text_in_doc(
+        doc: &mut PdfDocument,
+        page: u32,
+        rect: Rect,
+        replacement: &str,
+        fontsize: Option<f32>,
+        out_path: &str,
+    ) -> Result<(), PdfError> {
+        let page_obj = doc.load_page(page as i32).map_err(map_err)?;
+        let mut pdf_page = PdfPage::try_from(page_obj).map_err(map_err)?;
+        pdf_page.add_redact_annotation(rect).map_err(map_err)?;
         pdf_page.apply_redactions().map_err(map_err)?;
-
-        // Reload page after redaction for a clean Shape commit
         drop(pdf_page);
-        let mut pdf_page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
-        let mut shape = Shape::new(&mut pdf_page).map_err(map_err)?;
-        let opts = TextOptions {
-            fontsize,
-            ..Default::default()
-        };
-        shape
-            .insert_text(insert_at, &req.replacement, &opts)
+
+        if !replacement.is_empty() {
+            let mut pdf_page = doc.load_pdf_page(page as i32).map_err(map_err)?;
+            let mut shape = Shape::new(&mut pdf_page).map_err(map_err)?;
+            // Point insert is reliable for short replacements; textbox can no-op on overflow.
+            let fs = fontsize
+                .unwrap_or_else(|| ((rect.y1 - rect.y0).abs() * 0.85).clamp(6.0, 72.0));
+            let opts = TextOptions {
+                fontsize: fs,
+                ..Default::default()
+            };
+            let insert_at = Point::new(rect.x0, rect.y1 - 1.0);
+            shape
+                .insert_text(insert_at, replacement, &opts)
+                .map_err(map_err)?;
+            shape.commit(doc, true).map_err(map_err)?;
+        }
+
+        ensure_parent(out_path)?;
+        doc.save(out_path).map_err(map_err)
+    }
+
+    pub fn page_words(path: &str, page: u32) -> Result<Vec<TextHit>, PdfError> {
+        let doc = PdfDocument::open(path).map_err(map_err)?;
+        let p = doc.load_page(page as i32).map_err(map_err)?;
+        let words = p.words(TextExtractOptions::default()).map_err(map_err)?;
+        Ok(words
+            .into_iter()
+            .filter(|w| !w.text.trim().is_empty())
+            .map(|w| {
+                let b = w.bounds;
+                TextHit {
+                    page,
+                    text: w.text,
+                    x0: b.x0,
+                    y0: b.y0,
+                    x1: b.x1,
+                    y1: b.y1,
+                    fontsize: b.height().abs().clamp(6.0, 72.0),
+                }
+            })
+            .collect())
+    }
+
+    pub fn hit_test_text(
+        path: &str,
+        page: u32,
+        x: f32,
+        y: f32,
+    ) -> Result<Option<TextHit>, PdfError> {
+        let pad = 3.0_f32;
+        let words = page_words(path, page)?;
+        for w in &words {
+            let expanded = Rect::new(w.x0 - pad, w.y0 - pad, w.x1 + pad, w.y1 + pad);
+            if expanded.contains(x, y) {
+                return Ok(Some(w.clone()));
+            }
+        }
+
+        let doc = PdfDocument::open(path).map_err(map_err)?;
+        let p = doc.load_page(page as i32).map_err(map_err)?;
+        let tp = p
+            .to_text_page(TextPageFlags::empty())
             .map_err(map_err)?;
-        shape.commit(&mut doc, true).map_err(map_err)?;
-        ensure_parent(&req.out_path)?;
-        doc.save(&req.out_path).map_err(map_err)
+        for block in tp.structured().blocks {
+            let TextBlockContent::Text { lines } = block.content else {
+                continue;
+            };
+            for line in lines {
+                if line.text.trim().is_empty() {
+                    continue;
+                }
+                let b = line.bounds;
+                let expanded = Rect::new(b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad);
+                if expanded.contains(x, y) {
+                    let fontsize = line
+                        .chars
+                        .first()
+                        .map(|c| c.size)
+                        .unwrap_or_else(|| b.height().abs())
+                        .clamp(6.0, 72.0);
+                    return Ok(Some(TextHit {
+                        page,
+                        text: line.text,
+                        x0: b.x0,
+                        y0: b.y0,
+                        x1: b.x1,
+                        y1: b.y1,
+                        fontsize,
+                    }));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn replace_text_at(req: &ReplaceTextAtRequest) -> Result<(), PdfError> {
+        let rect = Rect::new(req.x0, req.y0, req.x1, req.y1);
+        if rect.is_empty() {
+            return Err(PdfError::Message("replace rect is empty".into()));
+        }
+        let mut doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        replace_text_in_doc(
+            &mut doc,
+            req.page,
+            rect,
+            &req.replacement,
+            req.fontsize,
+            &req.out_path,
+        )
     }
 
     pub fn merge_pdfs(inputs: &[String], out_path: &str) -> Result<u32, PdfError> {
@@ -497,6 +636,15 @@ mod stubs {
         Err(PdfError::EngineDisabled)
     }
     pub fn edit_text_run(_: &EditTextRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn page_words(_: &str, _: u32) -> Result<Vec<TextHit>, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn hit_test_text(_: &str, _: u32, _: f32, _: f32) -> Result<Option<TextHit>, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn replace_text_at(_: &ReplaceTextAtRequest) -> Result<(), PdfError> {
         Err(PdfError::EngineDisabled)
     }
     pub fn merge_pdfs(_: &[String], _: &str) -> Result<u32, PdfError> {

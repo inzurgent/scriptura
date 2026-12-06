@@ -46,6 +46,23 @@ type ScanDevice = {
   backend: string;
 };
 
+type TextHit = {
+  page: number;
+  text: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  fontsize: number;
+};
+
+function rectsOverlap(
+  a: { x0: number; y0: number; x1: number; y1: number },
+  b: { x0: number; y0: number; x1: number; y1: number },
+): boolean {
+  return !(a.x1 < b.x0 || a.x0 > b.x1 || a.y1 < b.y0 || a.y0 > b.y1);
+}
+
 const FIXTURE_ROOT =
   "/cursor/stores/bc-f11e245c-ab73-44fc-b89b-d4b702573edd/docs/fixtures";
 
@@ -113,7 +130,22 @@ function App() {
     w: number;
     h: number;
   } | null>(null);
+  /** When set, Apply/Delete replace existing text at this rect instead of inserting. */
+  const [editTarget, setEditTarget] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
   const [boxText, setBoxText] = useState("");
+  const [pageWords, setPageWords] = useState<TextHit[]>([]);
+  const [selectDrag, setSelectDrag] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
+  const [selectedWords, setSelectedWords] = useState<TextHit[]>([]);
   const [stroke, setStroke] = useState<[number, number][]>([]);
   const [drawing, setDrawing] = useState(false);
   const boxInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -233,6 +265,13 @@ function App() {
       dpi: RENDER_DPI,
     });
     setRender(img);
+    const words = await invoke<TextHit[]>("pdf_page_words", {
+      path: docPath,
+      page: safe,
+    }).catch(() => [] as TextHit[]);
+    setPageWords(words);
+    setSelectedWords([]);
+    setSelectDrag(null);
     setFindHits([]);
     setStroke([]);
   }, []);
@@ -459,18 +498,68 @@ function App() {
   function clearTextBoxUi() {
     setTextDrag(null);
     setTextBox(null);
+    setEditTarget(null);
     setBoxText("");
   }
 
   function beginTextBoxEdit(box: { x: number; y: number; w: number; h: number }) {
     setTextDrag(null);
+    setEditTarget(null);
     setTextBox(box);
     setBoxText(insertText);
     setStatus(t(locale, "insertTextDragHint"));
   }
 
+  function beginExistingTextEdit(hit: {
+    text: string;
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    fontsize: number;
+  }) {
+    setDrawMode(false);
+    setPlaceMode("none");
+    setTextDrag(null);
+    setEditTarget({ x0: hit.x0, y0: hit.y0, x1: hit.x1, y1: hit.y1 });
+    setTextBox({
+      x: hit.x0,
+      y: hit.y0,
+      w: Math.max(hit.x1 - hit.x0, 12),
+      h: Math.max(hit.y1 - hit.y0, 12),
+    });
+    setBoxText(hit.text);
+    setInsertFontSize(Math.round(hit.fontsize) || 12);
+    setStatus(t(locale, "editTextHint"));
+  }
+
   async function commitTextBox() {
     if (!path || !textBox) return;
+    if (editTarget) {
+      // Empty content while editing = delete the run.
+      if (!boxText.trim()) {
+        await deleteTextBox();
+        return;
+      }
+      await applyMutation("edit-text", async (out) => {
+        await invoke("pdf_replace_text_at", {
+          req: {
+            path,
+            page,
+            x0: editTarget.x0,
+            y0: editTarget.y0,
+            x1: editTarget.x1,
+            y1: editTarget.y1,
+            replacement: boxText,
+            fontsize: insertFontSize,
+            outPath: out,
+          },
+        });
+        clearTextBoxUi();
+        setPlaceMode("none");
+      });
+      return;
+    }
     const content = boxText.trim() ? boxText : insertText;
     if (!content.trim()) {
       setStatus(t(locale, "insertTextContent"));
@@ -495,6 +584,86 @@ function App() {
       clearTextBoxUi();
       setPlaceMode("none");
     });
+  }
+
+  async function deleteTextBox() {
+    if (!path || !editTarget) return;
+    await applyMutation("delete-text", async (out) => {
+      await invoke("pdf_replace_text_at", {
+        req: {
+          path,
+          page,
+          x0: editTarget.x0,
+          y0: editTarget.y0,
+          x1: editTarget.x1,
+          y1: editTarget.y1,
+          replacement: "",
+          fontsize: insertFontSize,
+          outPath: out,
+        },
+      });
+      clearTextBoxUi();
+      setPlaceMode("none");
+    });
+  }
+
+  function wordsInRect(rect: {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  }): TextHit[] {
+    const norm = {
+      x0: Math.min(rect.x0, rect.x1),
+      y0: Math.min(rect.y0, rect.y1),
+      x1: Math.max(rect.x0, rect.x1),
+      y1: Math.max(rect.y0, rect.y1),
+    };
+    return pageWords.filter((w) =>
+      rectsOverlap(norm, { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 }),
+    );
+  }
+
+  function selectionText(words: TextHit[]): string {
+    return words.map((w) => w.text).join(" ");
+  }
+
+  async function copySelection(words: TextHit[] = selectedWords) {
+    const text = selectionText(words).trim();
+    if (!text) {
+      setStatus(t(locale, "selectionEmpty"));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus(`${t(locale, "copiedStatus")}: ${text.slice(0, 80)}`);
+    } catch (err) {
+      setStatus(String(err));
+    }
+  }
+
+  async function onPageDoubleClick(e: React.MouseEvent) {
+    if (!path || busy || textDrag) return;
+    if (placeMode === "text" || placeMode === "image" || drawMode) return;
+    const pt = clientToPdf(e.clientX, e.clientY);
+    if (!pt) return;
+    setSelectedWords([]);
+    setSelectDrag(null);
+    try {
+      const hit = await invoke<TextHit | null>("pdf_hit_test_text", {
+        path,
+        page,
+        x: pt[0],
+        y: pt[1],
+      });
+      if (!hit) {
+        setStatus(t(locale, "editTextNoHit"));
+        return;
+      }
+      beginExistingTextEdit(hit);
+    } catch (err) {
+      setStatus(String(err));
+    }
   }
 
   async function placeImageAt(clientX: number, clientY: number) {
@@ -538,12 +707,20 @@ function App() {
       placeImageAt(e.clientX, e.clientY).catch((err) => setStatus(String(err)));
       return;
     }
-    if (!drawMode) return;
+    if (drawMode) {
+      const pt = clientToPdf(e.clientX, e.clientY);
+      if (!pt) return;
+      (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+      setDrawing(true);
+      setStroke([pt]);
+      return;
+    }
+    // Idle: drag to select PDF text.
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
-    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-    setDrawing(true);
-    setStroke([pt]);
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    setSelectDrag({ x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] });
+    setSelectedWords([]);
   }
 
   function onPointerMove(e: React.PointerEvent) {
@@ -551,6 +728,14 @@ function App() {
       const pt = clientToPdf(e.clientX, e.clientY);
       if (!pt) return;
       setTextDrag((d) => (d ? { ...d, x1: pt[0], y1: pt[1] } : d));
+      return;
+    }
+    if (selectDrag) {
+      const pt = clientToPdf(e.clientX, e.clientY);
+      if (!pt) return;
+      const next = { ...selectDrag, x1: pt[0], y1: pt[1] };
+      setSelectDrag(next);
+      setSelectedWords(wordsInRect(next));
       return;
     }
     if (!drawMode || !drawing || placeMode !== "none") return;
@@ -577,6 +762,32 @@ function App() {
         };
       }
       beginTextBoxEdit(box);
+      return;
+    }
+    if (selectDrag) {
+      const box = normalizePdfRect(
+        selectDrag.x0,
+        selectDrag.y0,
+        selectDrag.x1,
+        selectDrag.y1,
+      );
+      setSelectDrag(null);
+      if (box.w < 4 && box.h < 4) {
+        // Treat as click — keep prior selection only if none; allow dblclick.
+        return;
+      }
+      const words = wordsInRect({
+        x0: box.x,
+        y0: box.y,
+        x1: box.x + box.w,
+        y1: box.y + box.h,
+      });
+      setSelectedWords(words);
+      if (words.length) {
+        setStatus(
+          `${words.length} · ${selectionText(words).slice(0, 60)}`,
+        );
+      }
       return;
     }
     setDrawing(false);
@@ -618,6 +829,8 @@ function App() {
 
   function enablePlaceText() {
     setDrawMode(false);
+    setSelectedWords([]);
+    setSelectDrag(null);
     setPlaceMode((m) => {
       if (m === "text") {
         clearTextBoxUi();
@@ -650,6 +863,23 @@ function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [textBox, boxText, insertText, insertFontSize, path, page, locale]);
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (textBox) return;
+      const mod = ev.ctrlKey || ev.metaKey;
+      if (mod && ev.key.toLowerCase() === "c") {
+        if (!selectedWords.length) return;
+        ev.preventDefault();
+        copySelection().catch((err) => setStatus(String(err)));
+      }
+      if (ev.key === "Escape" && selectedWords.length) {
+        setSelectedWords([]);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selectedWords, textBox, locale]);
 
   async function commitFreehand() {
     if (!path || stroke.length < 2) return;
@@ -993,6 +1223,13 @@ function App() {
           <button type="button" disabled={busy || !path} onClick={applyEdit}>
             {t(locale, "applyEdit")}
           </button>
+          <button
+            type="button"
+            disabled={busy || !selectedWords.length}
+            onClick={() => copySelection().catch((err) => setStatus(String(err)))}
+          >
+            {t(locale, "copySelection")}
+          </button>
         </div>
 
         <div className="tool-group">
@@ -1031,10 +1268,21 @@ function App() {
           </button>
           <button
             type="button"
+            disabled={busy || !editTarget}
+            onClick={() => deleteTextBox().catch((err) => setStatus(String(err)))}
+          >
+            {t(locale, "insertTextDelete")}
+          </button>
+          <button
+            type="button"
             disabled={!textBox && !textDrag}
             onClick={() => {
               clearTextBoxUi();
-              setStatus(t(locale, "insertTextDragHint"));
+              setStatus(
+                placeMode === "text"
+                  ? t(locale, "insertTextDragHint")
+                  : t(locale, "editTextHint"),
+              );
             }}
           >
             {t(locale, "insertTextCancel")}
@@ -1200,6 +1448,7 @@ function App() {
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onDoubleClick={onPageDoubleClick}
             onPointerLeave={() => {
               if (!textDrag) onPointerUp();
             }}
@@ -1218,7 +1467,7 @@ function App() {
             >
               {findHits.map((h, i) => (
                 <rect
-                  key={i}
+                  key={`f-${i}`}
                   x={h.x0 / PDF_SCALE}
                   y={h.y0 / PDF_SCALE}
                   width={(h.x1 - h.x0) / PDF_SCALE}
@@ -1226,6 +1475,25 @@ function App() {
                   className="hit"
                 />
               ))}
+              {selectedWords.map((w, i) => (
+                <rect
+                  key={`s-${i}`}
+                  x={w.x0 / PDF_SCALE}
+                  y={w.y0 / PDF_SCALE}
+                  width={(w.x1 - w.x0) / PDF_SCALE}
+                  height={(w.y1 - w.y0) / PDF_SCALE}
+                  className="text-selection"
+                />
+              ))}
+              {selectDrag ? (
+                <rect
+                  x={Math.min(selectDrag.x0, selectDrag.x1) / PDF_SCALE}
+                  y={Math.min(selectDrag.y0, selectDrag.y1) / PDF_SCALE}
+                  width={Math.abs(selectDrag.x1 - selectDrag.x0) / PDF_SCALE}
+                  height={Math.abs(selectDrag.y1 - selectDrag.y0) / PDF_SCALE}
+                  className="select-marquee"
+                />
+              ) : null}
               {strokePath ? (
                 <path d={strokePath} className="ink-preview" fill="none" />
               ) : null}

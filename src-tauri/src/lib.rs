@@ -6,7 +6,7 @@ use ocr::{OcrRequest, TessdataStatus};
 use pdf::{
     AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest,
     InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, PageOpsRequest, PageRender,
-    SearchHit,
+    ReplaceTextAtRequest, SearchHit, TextHit,
 };
 use scan::{ScanBackendInfo, ScanDevice, ScanJob};
 use serde::Serialize;
@@ -73,6 +73,26 @@ fn pdf_render_page(path: String, page: u32, dpi: Option<f32>) -> Result<PageRend
 #[tauri::command]
 fn pdf_edit_text(req: EditTextRequest) -> Result<(), String> {
     pdf::edit_text_run(&req).map_err(err_str)
+}
+
+#[tauri::command]
+fn pdf_page_words(path: String, page: u32) -> Result<Vec<TextHit>, String> {
+    pdf::page_words(&path, page).map_err(err_str)
+}
+
+#[tauri::command]
+fn pdf_hit_test_text(
+    path: String,
+    page: u32,
+    x: f32,
+    y: f32,
+) -> Result<Option<TextHit>, String> {
+    pdf::hit_test_text(&path, page, x, y).map_err(err_str)
+}
+
+#[tauri::command]
+fn pdf_replace_text_at(req: ReplaceTextAtRequest) -> Result<(), String> {
+    pdf::replace_text_at(&req).map_err(err_str)
 }
 
 #[tauri::command]
@@ -176,6 +196,9 @@ pub fn run() {
             pdf_search_page,
             pdf_render_page,
             pdf_edit_text,
+            pdf_page_words,
+            pdf_hit_test_text,
+            pdf_replace_text_at,
             pdf_merge,
             pdf_images_to_pdf,
             pdf_page_ops,

@@ -166,6 +166,64 @@ fn main() -> ExitCode {
     );
     println!("insert_textbox ok");
 
+    let words = scriptura_lib_smoke::page_words(letter.to_str().unwrap(), 0).expect("page_words");
+    assert!(!words.is_empty(), "expected words on letter page");
+    println!("page_words ok ({})", words.len());
+
+    let hit = scriptura_lib_smoke::hit_test(
+        inserted_text.to_str().unwrap(),
+        0,
+        80.0,
+        720.0,
+    )
+    .expect("hit_test");
+    assert!(hit.is_some(), "expected hit near inserted text");
+    let hit = hit.unwrap();
+    println!("hit_test ok ({:?})", hit.0);
+
+    let edited_at = out.join("replace-at.pdf");
+    scriptura_lib_smoke::replace_at(
+        inserted_text.to_str().unwrap(),
+        0,
+        hit.1,
+        hit.2,
+        hit.3,
+        hit.4,
+        "ScripturaEditedWord",
+        Some(hit.5),
+        edited_at.to_str().unwrap(),
+    )
+    .expect("replace_at");
+    let etext = scriptura_lib_smoke::text(edited_at.to_str().unwrap(), 0).expect("edited text");
+    assert!(
+        etext.contains("ScripturaEditedWord"),
+        "replace_at missing: {etext}"
+    );
+    println!("replace_at ok");
+
+    let hit2 = scriptura_lib_smoke::hit_test(edited_at.to_str().unwrap(), 0, 80.0, 720.0)
+        .expect("hit_test2")
+        .expect("edited word hit");
+    let deleted_at = out.join("delete-at.pdf");
+    scriptura_lib_smoke::replace_at(
+        edited_at.to_str().unwrap(),
+        0,
+        hit2.1,
+        hit2.2,
+        hit2.3,
+        hit2.4,
+        "",
+        Some(hit2.5),
+        deleted_at.to_str().unwrap(),
+    )
+    .expect("delete_at");
+    let dtext = scriptura_lib_smoke::text(deleted_at.to_str().unwrap(), 0).expect("deleted text");
+    assert!(
+        !dtext.contains("ScripturaEditedWord"),
+        "delete_at left text: {dtext}"
+    );
+    println!("delete_at ok");
+
     let inserted_img = out.join("insert-image.pdf");
     scriptura_lib_smoke::insert_image(
         letter.to_str().unwrap(),
@@ -259,6 +317,7 @@ mod scriptura_lib_smoke {
     use scriptura_lib::pdf::{
         self, AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest,
         InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, PageOpsRequest,
+        ReplaceTextAtRequest,
     };
     use scriptura_lib::ocr::{self, OcrRequest};
     use scriptura_lib::scan::{self, ScanJob, ScanSettings};
@@ -367,6 +426,45 @@ mod scriptura_lib_smoke {
             fontsize,
             width,
             height,
+            out_path: out.into(),
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn page_words(path: &str, page: u32) -> Result<Vec<String>, String> {
+        pdf::page_words(path, page)
+            .map(|w| w.into_iter().map(|h| h.text).collect())
+            .map_err(|e| e.to_string())
+    }
+    pub fn hit_test(
+        path: &str,
+        page: u32,
+        x: f32,
+        y: f32,
+    ) -> Result<Option<(String, f32, f32, f32, f32, f32)>, String> {
+        Ok(pdf::hit_test_text(path, page, x, y)
+            .map_err(|e| e.to_string())?
+            .map(|h| (h.text, h.x0, h.y0, h.x1, h.y1, h.fontsize)))
+    }
+    pub fn replace_at(
+        path: &str,
+        page: u32,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        replacement: &str,
+        fontsize: Option<f32>,
+        out: &str,
+    ) -> Result<(), String> {
+        pdf::replace_text_at(&ReplaceTextAtRequest {
+            path: path.into(),
+            page,
+            x0,
+            y0,
+            x1,
+            y1,
+            replacement: replacement.into(),
+            fontsize,
             out_path: out.into(),
         })
         .map_err(|e| e.to_string())

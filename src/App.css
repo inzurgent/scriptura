@@ -293,6 +293,20 @@ button:disabled {
   stroke-width: 1;
 }
 
+.text-selection {
+  fill: rgba(60, 130, 250, 0.35);
+  stroke: rgba(30, 90, 200, 0.55);
+  stroke-width: 1;
+}
+
+.select-marquee {
+  fill: rgba(60, 130, 250, 0.08);
+  stroke: rgba(30, 90, 200, 0.7);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+
 .ink-preview {
   stroke: #6ea0e8;
   stroke-width: 3;
