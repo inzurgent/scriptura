@@ -75,11 +75,13 @@ modules:
   - name: sane-backends
     buildsystem: simple
     build-commands:
+      # GNOME 49 SDK defaults to C23; older SANE backends use `false` as an enum.
       - ./autogen.sh
       - >
         ./configure --prefix=${FLATPAK_DEST}
         --disable-locking --without-systemd --without-v4l
         --enable-pthread --with-group=scanner
+        CFLAGS='-O2 -g -std=gnu17' CXXFLAGS='-O2 -g -std=gnu++17'
       - make -j${FLATPAK_BUILDER_N_JOBS}
       - make install
       - |
