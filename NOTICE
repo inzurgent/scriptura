@@ -1,0 +1,18 @@
+Scriptura
+Copyright (C) 2026 Scriptura contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+See the LICENSE file for the full AGPL-3.0 text.
+
+Third-party components (planned / linked):
+- MuPDF — AGPL-3.0 (Artifex) — via `mupdf` / `mupdf-sys` Rust crates or system libmupdf
+- Tesseract OCR — Apache-2.0 — invoked as external process; tessdata per upstream terms
+- Tauri / wry / webkit — various permissive licenses; see cargo license output when shipping
+- React / Vite — MIT
+
+When distributing binaries (Flatpak, Windows installer), offer corresponding source
+and keep this NOTICE + LICENSE current.

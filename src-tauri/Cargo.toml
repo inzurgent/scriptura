@@ -1,0 +1,44 @@
+[package]
+name = "scriptura"
+version = "0.1.0"
+description = "Scriptura — AGPL open-source PDF editor (Linux Flatpak + Windows)"
+authors = ["Scriptura contributors"]
+edition = "2021"
+license = "AGPL-3.0-only"
+repository = ""
+rust-version = "1.87"
+
+[lib]
+name = "scriptura_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "scriptura-smoke"
+path = "src/bin/smoke.rs"
+required-features = ["pdf-engine"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+base64 = "0.22"
+dirs = "6"
+
+# MuPDF (AGPL). Tesseract stays an external process — do not enable mupdf tesseract feature.
+mupdf = { version = "0.8", default-features = false, features = ["system-fonts", "base14-fonts"], optional = true }
+
+[features]
+default = ["pdf-engine"]
+pdf-engine = ["dep:mupdf"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

@@ -1,0 +1,329 @@
+//! PDF engine — MuPDF (AGPL).
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRender {
+    pub page: u32,
+    pub width: u32,
+    pub height: u32,
+    pub png_base64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditTextRequest {
+    pub path: String,
+    pub page: u32,
+    pub needle: String,
+    pub replacement: String,
+    pub out_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnotHighlightRequest {
+    pub path: String,
+    pub page: u32,
+    pub needle: String,
+    pub out_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnotNoteRequest {
+    pub path: String,
+    pub page: u32,
+    pub x: f32,
+    pub y: f32,
+    pub contents: String,
+    pub out_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnotInkRequest {
+    pub path: String,
+    pub page: u32,
+    pub strokes: Vec<Vec<[f32; 2]>>,
+    pub out_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageOpsRequest {
+    pub path: String,
+    pub out_path: String,
+    pub rotate_page: Option<u32>,
+    pub rotate_degrees: Option<i32>,
+    pub delete_page: Option<u32>,
+    pub move_from: Option<u32>,
+    pub move_to: Option<u32>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PdfError {
+    #[error("PDF engine feature not enabled")]
+    EngineDisabled,
+    #[error("{0}")]
+    Message(String),
+}
+
+#[cfg(feature = "pdf-engine")]
+mod engine {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+    use mupdf::pdf::{
+        InsertImageOptions, InsertPdfOptions, PageImageSource, PdfDocument, PdfPage,
+    };
+    use mupdf::shape::{Shape, TextOptions};
+    use mupdf::{
+        Colorspace, Image, ImageFormat, Matrix, Point, Rect, Size, TextExtractOptions,
+        TextPageFlags,
+    };
+    use std::path::Path;
+
+    fn map_err(e: impl std::fmt::Display) -> PdfError {
+        PdfError::Message(e.to_string())
+    }
+
+    pub fn page_count(path: &str) -> Result<u32, PdfError> {
+        let doc = PdfDocument::open(path).map_err(map_err)?;
+        let n = doc.page_count().map_err(map_err)?;
+        Ok(n as u32)
+    }
+
+    pub fn page_text(path: &str, page: u32) -> Result<String, PdfError> {
+        let doc = PdfDocument::open(path).map_err(map_err)?;
+        let p = doc.load_page(page as i32).map_err(map_err)?;
+        p.text(TextExtractOptions::default()).map_err(map_err)
+    }
+
+    pub fn render_page(path: &str, page: u32, dpi: f32) -> Result<PageRender, PdfError> {
+        let doc = PdfDocument::open(path).map_err(map_err)?;
+        let p = doc.load_page(page as i32).map_err(map_err)?;
+        let scale = dpi / 72.0;
+        let pixmap = p
+            .to_pixmap(
+                &Matrix::new_scale(scale, scale),
+                &Colorspace::device_rgb(),
+                false,
+                true,
+            )
+            .map_err(map_err)?;
+        let mut png = Vec::new();
+        pixmap
+            .write_to(&mut png, ImageFormat::PNG)
+            .map_err(map_err)?;
+        Ok(PageRender {
+            page,
+            width: pixmap.width(),
+            height: pixmap.height(),
+            png_base64: B64.encode(png),
+        })
+    }
+
+    pub fn edit_text_run(req: &EditTextRequest) -> Result<(), PdfError> {
+        if req.needle.is_empty() {
+            return Err(PdfError::Message("needle must not be empty".into()));
+        }
+        let mut doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let page = doc.load_page(req.page as i32).map_err(map_err)?;
+        let hits = page.search(&req.needle, 32).map_err(map_err)?;
+        if hits.is_empty() {
+            return Err(PdfError::Message(format!(
+                "text not found on page {}: {:?}",
+                req.page, req.needle
+            )));
+        }
+        let quad = hits[0].clone();
+        let rect = Rect::from(quad);
+        let fontsize = ((rect.y1 - rect.y0).abs() * 0.85).clamp(6.0, 72.0);
+        let insert_at = Point::new(rect.x0, rect.y1 - 1.0);
+
+        let mut pdf_page = PdfPage::try_from(page).map_err(map_err)?;
+        pdf_page
+            .add_redact_annotation(rect)
+            .map_err(map_err)?;
+        pdf_page.apply_redactions().map_err(map_err)?;
+
+        // Reload page after redaction for a clean Shape commit
+        drop(pdf_page);
+        let mut pdf_page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let mut shape = Shape::new(&mut pdf_page).map_err(map_err)?;
+        let opts = TextOptions {
+            fontsize,
+            ..Default::default()
+        };
+        shape
+            .insert_text(insert_at, &req.replacement, &opts)
+            .map_err(map_err)?;
+        shape.commit(&mut doc, true).map_err(map_err)?;
+        doc.save(&req.out_path).map_err(map_err)
+    }
+
+    pub fn merge_pdfs(inputs: &[String], out_path: &str) -> Result<u32, PdfError> {
+        if inputs.is_empty() {
+            return Err(PdfError::Message("no inputs".into()));
+        }
+        let mut out = PdfDocument::new();
+        for path in inputs {
+            let src = PdfDocument::open(path).map_err(map_err)?;
+            out.insert_pdf(&src, InsertPdfOptions::default())
+                .map_err(map_err)?;
+        }
+        let n = out.page_count().map_err(map_err)? as u32;
+        out.save(out_path).map_err(map_err)?;
+        Ok(n)
+    }
+
+    pub fn images_to_pdf(images: &[String], out_path: &str) -> Result<u32, PdfError> {
+        if images.is_empty() {
+            return Err(PdfError::Message("no images".into()));
+        }
+        let mut doc = PdfDocument::new();
+        for path in images {
+            let image = Image::from_file(path).map_err(map_err)?;
+            let w = image.width() as f32;
+            let h = image.height() as f32;
+            let size = Size::new(w, h);
+            let mut page = doc.new_page(size).map_err(map_err)?;
+            let rect = Rect::new(0.0, 0.0, w, h);
+            page.insert_image(
+                &mut doc,
+                rect,
+                PageImageSource::Image(&image),
+                InsertImageOptions::default(),
+            )
+            .map_err(map_err)?;
+        }
+        let n = doc.page_count().map_err(map_err)? as u32;
+        doc.save(out_path).map_err(map_err)?;
+        Ok(n)
+    }
+
+    pub fn apply_page_ops(req: &PageOpsRequest) -> Result<u32, PdfError> {
+        let mut doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        if let (Some(page), Some(deg)) = (req.rotate_page, req.rotate_degrees) {
+            let mut p = doc.load_pdf_page(page as i32).map_err(map_err)?;
+            // MuPDF rotation is absolute page /Rotate; add to current for UX
+            let current = p.rotation().unwrap_or(0);
+            p.set_rotation((current + deg).rem_euclid(360))
+                .map_err(map_err)?;
+        }
+        if let Some(page) = req.delete_page {
+            doc.delete_page(page as i32).map_err(map_err)?;
+        }
+        if let (Some(from), Some(to)) = (req.move_from, req.move_to) {
+            doc.move_page(from as usize, to as usize).map_err(map_err)?;
+        }
+        let n = doc.page_count().map_err(map_err)? as u32;
+        doc.save(&req.out_path).map_err(map_err)?;
+        Ok(n)
+    }
+
+    pub fn annotate_highlight(req: &AnnotHighlightRequest) -> Result<(), PdfError> {
+        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let page = doc.load_page(req.page as i32).map_err(map_err)?;
+        let hits = page.search(&req.needle, 32).map_err(map_err)?;
+        if hits.is_empty() {
+            return Err(PdfError::Message(format!(
+                "highlight target not found: {:?}",
+                req.needle
+            )));
+        }
+        let mut pdf_page = PdfPage::try_from(page).map_err(map_err)?;
+        let quads: Vec<_> = hits.iter().cloned().collect();
+        pdf_page
+            .add_highlight_annotation(quads)
+            .map_err(map_err)?;
+        pdf_page.update().map_err(map_err)?;
+        doc.save(&req.out_path).map_err(map_err)
+    }
+
+    pub fn annotate_note(req: &AnnotNoteRequest) -> Result<(), PdfError> {
+        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let mut page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let rect = Rect::new(req.x, req.y, req.x + 24.0, req.y + 24.0);
+        page.add_text_annotation(rect, &req.contents)
+            .map_err(map_err)?;
+        page.update().map_err(map_err)?;
+        doc.save(&req.out_path).map_err(map_err)
+    }
+
+    pub fn annotate_ink(req: &AnnotInkRequest) -> Result<(), PdfError> {
+        if req.strokes.is_empty() {
+            return Err(PdfError::Message("ink requires at least one stroke".into()));
+        }
+        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let mut page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let strokes: Vec<Vec<Point>> = req
+            .strokes
+            .iter()
+            .map(|s| s.iter().map(|p| Point::new(p[0], p[1])).collect())
+            .collect();
+        page.add_ink_annotation(strokes).map_err(map_err)?;
+        page.update().map_err(map_err)?;
+        doc.save(&req.out_path).map_err(map_err)
+    }
+
+    pub fn render_page_to_png_file(path: &str, page: u32, dpi: f32, out_png: &Path) -> Result<(), PdfError> {
+        let rendered = render_page(path, page, dpi)?;
+        let bytes = B64
+            .decode(rendered.png_base64.as_bytes())
+            .map_err(|e| PdfError::Message(e.to_string()))?;
+        std::fs::write(out_png, bytes).map_err(|e| PdfError::Message(e.to_string()))
+    }
+
+    #[allow(dead_code)]
+    pub fn has_text(path: &str, page: u32) -> Result<bool, PdfError> {
+        let t = page_text(path, page)?;
+        Ok(!t.trim().is_empty())
+    }
+
+    pub fn _text_page_flags() -> TextPageFlags {
+        TextPageFlags::empty()
+    }
+}
+
+#[cfg(feature = "pdf-engine")]
+pub use engine::*;
+
+#[cfg(not(feature = "pdf-engine"))]
+mod stubs {
+    use super::*;
+    pub fn page_count(_: &str) -> Result<u32, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn page_text(_: &str, _: u32) -> Result<String, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn render_page(_: &str, _: u32, _: f32) -> Result<PageRender, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn edit_text_run(_: &EditTextRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn merge_pdfs(_: &[String], _: &str) -> Result<u32, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn images_to_pdf(_: &[String], _: &str) -> Result<u32, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn apply_page_ops(_: &PageOpsRequest) -> Result<u32, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn annotate_highlight(_: &AnnotHighlightRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn annotate_note(_: &AnnotNoteRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn annotate_ink(_: &AnnotInkRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+}
+
+#[cfg(not(feature = "pdf-engine"))]
+pub use stubs::*;

@@ -1,0 +1,157 @@
+:root {
+  --ink: #1c211e;
+  --paper: #f2eee4;
+  --panel: #faf7f0;
+  --accent: #2c5f52;
+  --accent-2: #8b5a2b;
+  --line: #d2cbbd;
+  --muted: #5c635e;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  color: var(--ink);
+  background:
+    radial-gradient(900px 480px at 0% 0%, #e4ece7 0%, transparent 60%),
+    radial-gradient(700px 420px at 100% 0%, #ebe2d3 0%, transparent 55%),
+    var(--paper);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 340px) 1fr;
+  min-height: 100vh;
+}
+
+.sidebar {
+  padding: 1.25rem 1.1rem 2rem;
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 92%, white);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  overflow: auto;
+}
+
+.brand {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.tagline {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.license {
+  margin: 0 0 0.4rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.sidebar h2 {
+  margin: 0.7rem 0 0.1rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.field {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.82rem;
+}
+
+input,
+select,
+button {
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+input,
+select {
+  width: 100%;
+  padding: 0.4rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  background: #fff;
+}
+
+button {
+  appearance: none;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #f6faf8;
+  border-radius: 0.3rem;
+  padding: 0.4rem 0.65rem;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+}
+
+.status {
+  margin-top: 0.6rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.canvas-pane {
+  padding: 1rem 1.25rem 2rem;
+  overflow: auto;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.page-frame {
+  display: inline-block;
+  background: #fff;
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 30px rgba(40, 45, 40, 0.08);
+  max-width: 100%;
+}
+
+.page-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.empty {
+  color: var(--muted);
+  margin-top: 3rem;
+}
+
+@media (max-width: 860px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+  .sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+}

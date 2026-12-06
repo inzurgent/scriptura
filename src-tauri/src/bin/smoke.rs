@@ -1,0 +1,253 @@
+//! Offline smoke test against Project fixtures (no GUI).
+use std::env;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+fn fixtures_root() -> PathBuf {
+    env::var("SCRIPTURA_FIXTURES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(
+                "/cursor/stores/bc-f11e245c-ab73-44fc-b89b-d4b702573edd/docs/fixtures",
+            )
+        })
+}
+
+fn out_dir() -> PathBuf {
+    let p = PathBuf::from("/tmp/scriptura-smoke");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+fn main() -> ExitCode {
+    let fx = fixtures_root();
+    let out = out_dir();
+    println!("fixtures={}", fx.display());
+
+    let letter = fx.join("01-simple-text-en/simple-letter-en.pdf");
+    let scan = fx.join("04-scan-image-only/scan-print-en-no-textlayer.pdf");
+    let pages_a = fx.join("07-page-ops/pages-a.pdf");
+    let pages_b = fx.join("07-page-ops/pages-b.pdf");
+    let img1 = fx.join("07-page-ops/pseudo-scan-1.png");
+    let img2 = fx.join("07-page-ops/pseudo-scan-2.jpg");
+
+    let letter_s = letter.to_str().unwrap();
+    let n = scriptura_lib_smoke::page_count(letter_s).expect("page_count");
+    println!("page_count letter={n}");
+    assert!(n >= 1);
+
+    let rendered = scriptura_lib_smoke::render(letter_s, 0, 120.0).expect("render");
+    println!(
+        "render {}x{} b64_len={}",
+        rendered.0,
+        rendered.1,
+        rendered.2.len()
+    );
+
+    let edited = out.join("edited.pdf");
+    scriptura_lib_smoke::edit(
+        letter.to_str().unwrap(),
+        0,
+        "literally what he thinks",
+        "exactly what he believes",
+        edited.to_str().unwrap(),
+    )
+    .expect("edit");
+    let text = scriptura_lib_smoke::text(edited.to_str().unwrap(), 0).expect("text");
+    assert!(
+        text.contains("exactly what he believes"),
+        "edit missing in text: {text}"
+    );
+    println!("edit ok");
+
+    let hl = out.join("highlight.pdf");
+    scriptura_lib_smoke::highlight(
+        letter.to_str().unwrap(),
+        0,
+        "thinketh",
+        hl.to_str().unwrap(),
+    )
+    .expect("highlight");
+    println!("highlight ok");
+
+    let note = out.join("note.pdf");
+    scriptura_lib_smoke::note(
+        letter.to_str().unwrap(),
+        0,
+        72.0,
+        700.0,
+        "Scriptura sticky note",
+        note.to_str().unwrap(),
+    )
+    .expect("note");
+    println!("note ok");
+
+    let ink = out.join("ink.pdf");
+    scriptura_lib_smoke::ink(
+        letter.to_str().unwrap(),
+        0,
+        vec![vec![[100.0, 200.0], [180.0, 240.0], [260.0, 210.0]]],
+        ink.to_str().unwrap(),
+    )
+    .expect("ink");
+    println!("ink ok");
+
+    let merged = out.join("merged.pdf");
+    let pages = scriptura_lib_smoke::merge(
+        &[
+            pages_a.to_str().unwrap().into(),
+            pages_b.to_str().unwrap().into(),
+        ],
+        merged.to_str().unwrap(),
+    )
+    .expect("merge");
+    println!("merge pages={pages}");
+    assert_eq!(pages, 7);
+
+    let from_img = out.join("from-images.pdf");
+    let ip = scriptura_lib_smoke::images(
+        &[
+            img1.to_str().unwrap().into(),
+            img2.to_str().unwrap().into(),
+        ],
+        from_img.to_str().unwrap(),
+    )
+    .expect("images");
+    println!("images→pdf pages={ip}");
+    assert_eq!(ip, 2);
+
+    let rotated = out.join("rotated.pdf");
+    scriptura_lib_smoke::rotate(
+        pages_a.to_str().unwrap(),
+        rotated.to_str().unwrap(),
+        0,
+        90,
+    )
+    .expect("rotate");
+    println!("rotate ok");
+
+    let ocr_out = out.join("ocr.pdf");
+    scriptura_lib_smoke::ensure_ocr().expect("ensure tessdata");
+    scriptura_lib_smoke::ocr(
+        scan.to_str().unwrap(),
+        ocr_out.to_str().unwrap(),
+        "eng",
+        200,
+    )
+    .expect("ocr");
+    let ocr_text = scriptura_lib_smoke::text(ocr_out.to_str().unwrap(), 0).expect("ocr text");
+    assert!(
+        ocr_text.to_lowercase().contains("think"),
+        "ocr text missing think: {ocr_text}"
+    );
+    println!("ocr ok ({} chars)", ocr_text.len());
+
+    println!("SMOKE PASS");
+    ExitCode::SUCCESS
+}
+
+// Thin re-exports so the bin can call library modules without making them all pub.
+mod scriptura_lib_smoke {
+    use scriptura_lib::pdf::{
+        self, AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest,
+        PageOpsRequest,
+    };
+    use scriptura_lib::ocr::{self, OcrRequest};
+
+    // Re-export access via the library crate — need pub(crate) modules exposed.
+    // The lib is `scriptura_lib`; modules are private. Use the same crate path by
+    // including commands through a smoke helper in lib instead if this fails.
+
+    pub fn page_count(path: &str) -> Result<u32, String> {
+        pdf::page_count(path).map_err(|e| e.to_string())
+    }
+    pub fn render(path: &str, page: u32, dpi: f32) -> Result<(u32, u32, String), String> {
+        let r = pdf::render_page(path, page, dpi).map_err(|e| e.to_string())?;
+        Ok((r.width, r.height, r.png_base64))
+    }
+    pub fn text(path: &str, page: u32) -> Result<String, String> {
+        pdf::page_text(path, page).map_err(|e| e.to_string())
+    }
+    pub fn edit(
+        path: &str,
+        page: u32,
+        needle: &str,
+        replacement: &str,
+        out: &str,
+    ) -> Result<(), String> {
+        pdf::edit_text_run(&EditTextRequest {
+            path: path.into(),
+            page,
+            needle: needle.into(),
+            replacement: replacement.into(),
+            out_path: out.into(),
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn highlight(path: &str, page: u32, needle: &str, out: &str) -> Result<(), String> {
+        pdf::annotate_highlight(&AnnotHighlightRequest {
+            path: path.into(),
+            page,
+            needle: needle.into(),
+            out_path: out.into(),
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn note(
+        path: &str,
+        page: u32,
+        x: f32,
+        y: f32,
+        contents: &str,
+        out: &str,
+    ) -> Result<(), String> {
+        pdf::annotate_note(&AnnotNoteRequest {
+            path: path.into(),
+            page,
+            x,
+            y,
+            contents: contents.into(),
+            out_path: out.into(),
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn ink(path: &str, page: u32, strokes: Vec<Vec<[f32; 2]>>, out: &str) -> Result<(), String> {
+        pdf::annotate_ink(&AnnotInkRequest {
+            path: path.into(),
+            page,
+            strokes,
+            out_path: out.into(),
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn merge(inputs: &[String], out: &str) -> Result<u32, String> {
+        pdf::merge_pdfs(inputs, out).map_err(|e| e.to_string())
+    }
+    pub fn images(images: &[String], out: &str) -> Result<u32, String> {
+        pdf::images_to_pdf(images, out).map_err(|e| e.to_string())
+    }
+    pub fn rotate(path: &str, out: &str, page: u32, deg: i32) -> Result<u32, String> {
+        pdf::apply_page_ops(&PageOpsRequest {
+            path: path.into(),
+            out_path: out.into(),
+            rotate_page: Some(page),
+            rotate_degrees: Some(deg),
+            delete_page: None,
+            move_from: None,
+            move_to: None,
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn ensure_ocr() -> Result<(), String> {
+        ocr::ensure_eng_deu().map(|_| ()).map_err(|e| e.to_string())
+    }
+    pub fn ocr(input: &str, output: &str, languages: &str, dpi: u32) -> Result<(), String> {
+        ocr::make_searchable(&OcrRequest {
+            input_pdf: input.into(),
+            output_pdf: output.into(),
+            languages: languages.into(),
+            dpi,
+        })
+        .map_err(|e| e.to_string())
+    }
+}
