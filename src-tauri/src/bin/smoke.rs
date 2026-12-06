@@ -174,14 +174,14 @@ fn main() -> ExitCode {
         box_hit.0
     );
     println!("insert_textbox ok (FreeText)");
-    // Appearance: /C is fill — must be white/light, not solid black.
-    scriptura_lib_smoke::assert_freetext_light_fill(
+    // Committed FreeText: plain text only (no border / no fill chrome).
+    scriptura_lib_smoke::assert_freetext_plain(
         inserted_box.to_str().unwrap(),
         0,
         box_hit.6.expect("annot xref"),
     )
-    .expect("freetext fill should be white/light");
-    println!("freetext fill light ok");
+    .expect("freetext should be borderless with no fill");
+    println!("freetext plain (no border/fill) ok");
 
     let box_edited = out.join("edit-textbox.pdf");
     assert!(
@@ -549,12 +549,11 @@ mod scriptura_lib_smoke {
         })
         .map_err(|e| e.to_string())
     }
-    pub fn assert_freetext_light_fill(
+    pub fn assert_freetext_plain(
         path: &str,
         page: u32,
         xref: i32,
     ) -> Result<(), String> {
-        use mupdf::color::AnnotationColor;
         use mupdf::pdf::{PdfAnnotationType, PdfDocument};
         let doc = PdfDocument::open(path).map_err(|e| e.to_string())?;
         let pdf_page = doc.load_pdf_page(page as i32).map_err(|e| e.to_string())?;
@@ -565,20 +564,17 @@ mod scriptura_lib_smoke {
             if !matches!(annot.r#type().ok(), Some(PdfAnnotationType::FreeText)) {
                 return Err("xref is not FreeText".into());
             }
-            let color = annot.color().map_err(|e| e.to_string())?;
-            match color {
-                Some(AnnotationColor::Rgb { red, green, blue })
-                    if red >= 0.9 && green >= 0.9 && blue >= 0.9 =>
-                {
-                    return Ok(());
-                }
-                Some(AnnotationColor::Gray(g)) if g >= 0.9 => return Ok(()),
-                other => {
-                    return Err(format!(
-                        "FreeText /C fill should be white/light, got {other:?}"
-                    ));
-                }
+            let border = annot.border_width().map_err(|e| e.to_string())?;
+            if border > 0.01 {
+                return Err(format!("FreeText border should be 0, got {border}"));
             }
+            let color = annot.color().map_err(|e| e.to_string())?;
+            if color.is_some() {
+                return Err(format!(
+                    "FreeText /C fill should be absent (plain text), got {color:?}"
+                ));
+            }
+            return Ok(());
         }
         Err(format!("FreeText xref {xref} not found"))
     }

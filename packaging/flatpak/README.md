@@ -12,7 +12,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## Download (Bazzite)
 
-**Current:** [`flatpak-bazzite-15`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-15)
+**Current:** [`flatpak-bazzite-16`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-16)
 
 ### Required reinstall (finish-args do not update in place)
 
@@ -20,7 +20,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-15/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-16/org.scriptura.Scriptura.flatpak
 
 # REQUIRED — clear overrides + remove old build so new finish-args apply
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
@@ -47,7 +47,8 @@ On launch, stderr should show:
 **Should not** spam `Gtk-WARNING **: Failed to measure available space` for `/run/media/...`.  
 **bazzite-13:** drag-and-drop opens PDFs (needs `--filesystem=host` — WebKit DnD gives host `file://` paths, not portal FileTransfer).  
 **bazzite-14:** text boxes are one FreeText object (border+text); double-click edits only the hit run/box; multi-select opens one edit field for the whole selection.  
-**bazzite-15:** FreeText fill is white (not solid black); black border + black text via DA; PDF page centered in the viewport on resize/fullscreen.
+**bazzite-15:** FreeText fill is white (not solid black); black border + black text via DA; PDF page centered in the viewport on resize/fullscreen.  
+**bazzite-16:** committed FreeText is plain text only (border width 0, no `/C` fill); UI guide box only while drawing/editing.
 
 ## Display / crash / warning history
 

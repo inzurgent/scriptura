@@ -510,8 +510,11 @@ mod engine {
         Ok(best_line.map(|(_, h)| h))
     }
 
-    /// MuPDF FreeText appearance: `/C` fills the box; DA color strokes the border *and* paints text.
-    /// So: white `/C` + black DA → white fill, black border, black text (not a solid black slab).
+    /// Style a committed FreeText as plain on-page text: black glyphs, no box chrome.
+    ///
+    /// MuPDF FreeText appearance uses `/C` as **fill** and DA color for **border stroke + text**.
+    /// Guide rectangles stay in the UI while drawing/editing; after commit we drop border (`W=0`)
+    /// and delete `/C` so the appearance has no fill — only the text remains, still editable.
     fn style_freetext_box(
         annot: &mut mupdf::pdf::PdfAnnotation,
         fontsize: f32,
@@ -521,17 +524,13 @@ mod engine {
             green: 0.0,
             blue: 0.0,
         };
-        let white = AnnotationColor::Rgb {
-            red: 1.0,
-            green: 1.0,
-            blue: 1.0,
-        };
         annot
             .set_default_appearance("Helv", fontsize, Some(black))
             .map_err(map_err)?;
-        annot.set_border_width(1.0).map_err(map_err)?;
-        // Fill (not stroke): black here previously painted the whole box opaque black.
-        annot.set_color(white).map_err(map_err)?;
+        annot.set_border_width(0.0).map_err(map_err)?;
+        // No fill: deleting `/C` makes pdf_write_fill_color_appearance a no-op.
+        let mut obj = annot.object();
+        let _ = obj.dict_delete("C");
         Ok(())
     }
 
