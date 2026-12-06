@@ -54,8 +54,9 @@ Commit first — git source packages committed files only.
 | Wayland + X11 + session-bus | GTK on Plasma Wayland; X11 fallback; D-Bus |
 | dri | GPU |
 | cups / network | Print / OCR packs |
-| xdg-documents, download, pictures | Common PDF locations |
-| FileChooser / Documents portals | Open/Save dialogs |
+| home + xdg-documents/download/pictures | Common PDF locations; Gtk free-space probes |
+| `xdg-run/gvfsd` + `org.gtk.vfs.*` | GVFS peer-to-peer (avoids GVFS-WARNING on Bazzite) |
+| FileChooser / Documents / OpenURI portals | Open/Save dialogs |
 | **device=all** | SANE USB / local scanners |
 | WebKit / NVIDIA env vars | Avoid Error 71 (wrapper sets `GDK_BACKEND` from display) |
 

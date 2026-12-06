@@ -31,11 +31,16 @@ finish-args:
   - --device=dri
   - --socket=cups
   - --share=network
+  # User files + GVFS (silences gvfsd / Gtk "available space" warnings on Bazzite)
+  - --filesystem=home
   - --filesystem=xdg-documents
   - --filesystem=xdg-download
   - --filesystem=xdg-pictures
+  - --filesystem=xdg-run/gvfsd
+  - --talk-name=org.gtk.vfs.*
   - --talk-name=org.freedesktop.portal.Documents
   - --talk-name=org.freedesktop.portal.FileChooser
+  - --talk-name=org.freedesktop.portal.OpenURI
   # USB / local scanners for in-sandbox SANE
   - --device=all
   - --env=TESSDATA_PREFIX=/app/share/tessdata
