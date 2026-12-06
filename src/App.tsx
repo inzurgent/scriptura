@@ -96,11 +96,27 @@ function App() {
   const [scanOcrAfter, setScanOcrAfter] = useState(false);
   const [drawMode, setDrawMode] = useState(false);
   const [placeMode, setPlaceMode] = useState<"none" | "text" | "image">("none");
-  const [insertText, setInsertText] = useState("Hello");
+  const [insertText, setInsertText] = useState("");
   const [insertFontSize, setInsertFontSize] = useState(14);
   const [insertImagePath, setInsertImagePath] = useState("");
+  /** Live drag corners in PDF points while sizing a text region. */
+  const [textDrag, setTextDrag] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
+  /** Finalized text box waiting for typed content (PDF points). */
+  const [textBox, setTextBox] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const [boxText, setBoxText] = useState("");
   const [stroke, setStroke] = useState<[number, number][]>([]);
   const [drawing, setDrawing] = useState(false);
+  const boxInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -414,59 +430,112 @@ function App() {
     return [xPx * PDF_SCALE, yPx * PDF_SCALE];
   }
 
-  async function placeAt(clientX: number, clientY: number) {
-    if (!path || placeMode === "none") return;
+  function pdfRectToCss(box: { x: number; y: number; w: number; h: number }) {
+    if (!render || !frameRef.current) {
+      return { left: 0, top: 0, width: 0, height: 0 };
+    }
+    const frame = frameRef.current.getBoundingClientRect();
+    const sx = frame.width / render.width;
+    const sy = frame.height / render.height;
+    return {
+      left: (box.x / PDF_SCALE) * sx,
+      top: (box.y / PDF_SCALE) * sy,
+      width: (box.w / PDF_SCALE) * sx,
+      height: (box.h / PDF_SCALE) * sy,
+    };
+  }
+
+  function normalizePdfRect(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): { x: number; y: number; w: number; h: number } {
+    const x = Math.min(x0, x1);
+    const y = Math.min(y0, y1);
+    return { x, y, w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
+  }
+
+  function clearTextBoxUi() {
+    setTextDrag(null);
+    setTextBox(null);
+    setBoxText("");
+  }
+
+  function beginTextBoxEdit(box: { x: number; y: number; w: number; h: number }) {
+    setTextDrag(null);
+    setTextBox(box);
+    setBoxText(insertText);
+    setStatus(t(locale, "insertTextDragHint"));
+  }
+
+  async function commitTextBox() {
+    if (!path || !textBox) return;
+    const content = boxText.trim() ? boxText : insertText;
+    if (!content.trim()) {
+      setStatus(t(locale, "insertTextContent"));
+      boxInputRef.current?.focus();
+      return;
+    }
+    const { x, y, w, h } = textBox;
+    await applyMutation("insert-text", async (out) => {
+      await invoke("pdf_insert_text", {
+        req: {
+          path,
+          page,
+          x,
+          y,
+          text: content,
+          fontsize: insertFontSize,
+          width: w,
+          height: h,
+          outPath: out,
+        },
+      });
+      clearTextBoxUi();
+      setPlaceMode("none");
+    });
+  }
+
+  async function placeImageAt(clientX: number, clientY: number) {
+    if (!path || placeMode !== "image") return;
     const pt = clientToPdf(clientX, clientY);
     if (!pt) return;
     const [x, y] = pt;
-    if (placeMode === "text") {
-      if (!insertText.trim()) {
-        setStatus(t(locale, "insertTextContent"));
-        return;
-      }
-      await applyMutation("insert-text", async (out) => {
-        await invoke("pdf_insert_text", {
-          req: {
-            path,
-            page,
-            x,
-            y,
-            text: insertText,
-            fontsize: insertFontSize,
-            outPath: out,
-          },
-        });
-        setPlaceMode("none");
-      });
+    if (!insertImagePath) {
+      setStatus(t(locale, "insertImagePick"));
       return;
     }
-    if (placeMode === "image") {
-      if (!insertImagePath) {
-        setStatus(t(locale, "insertImagePick"));
-        return;
-      }
-      await applyMutation("insert-image", async (out) => {
-        await invoke("pdf_insert_image", {
-          req: {
-            path,
-            page,
-            imagePath: insertImagePath,
-            x,
-            y,
-            width: null,
-            height: null,
-            outPath: out,
-          },
-        });
-        setPlaceMode("none");
+    await applyMutation("insert-image", async (out) => {
+      await invoke("pdf_insert_image", {
+        req: {
+          path,
+          page,
+          imagePath: insertImagePath,
+          x,
+          y,
+          width: null,
+          height: null,
+          outPath: out,
+        },
       });
-    }
+      setPlaceMode("none");
+    });
   }
 
   function onPointerDown(e: React.PointerEvent) {
-    if (placeMode !== "none") {
+    if (textBox) return;
+    if (placeMode === "text") {
       e.preventDefault();
-      placeAt(e.clientX, e.clientY).catch((err) => setStatus(String(err)));
+      const pt = clientToPdf(e.clientX, e.clientY);
+      if (!pt) return;
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      setTextDrag({ x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] });
+      return;
+    }
+    if (placeMode === "image") {
+      e.preventDefault();
+      placeImageAt(e.clientX, e.clientY).catch((err) => setStatus(String(err)));
       return;
     }
     if (!drawMode) return;
@@ -478,6 +547,12 @@ function App() {
   }
 
   function onPointerMove(e: React.PointerEvent) {
+    if (textDrag) {
+      const pt = clientToPdf(e.clientX, e.clientY);
+      if (!pt) return;
+      setTextDrag((d) => (d ? { ...d, x1: pt[0], y1: pt[1] } : d));
+      return;
+    }
     if (!drawMode || !drawing || placeMode !== "none") return;
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
@@ -485,6 +560,25 @@ function App() {
   }
 
   function onPointerUp() {
+    if (textDrag) {
+      let box = normalizePdfRect(
+        textDrag.x0,
+        textDrag.y0,
+        textDrag.x1,
+        textDrag.y1,
+      );
+      // Click without a real drag → default-sized empty box.
+      if (box.w < 12 || box.h < 12) {
+        box = {
+          x: textDrag.x0,
+          y: textDrag.y0,
+          w: Math.max(160, insertFontSize * 12),
+          h: Math.max(insertFontSize * 2.4, 28),
+        };
+      }
+      beginTextBoxEdit(box);
+      return;
+    }
     setDrawing(false);
   }
 
@@ -497,7 +591,8 @@ function App() {
       setInsertImagePath(selected);
       setDrawMode(false);
       setPlaceMode("image");
-      setStatus(t(locale, "placeHint"));
+      clearTextBoxUi();
+      setStatus(t(locale, "placeImageHint"));
     }
   }
 
@@ -523,9 +618,38 @@ function App() {
 
   function enablePlaceText() {
     setDrawMode(false);
-    setPlaceMode((m) => (m === "text" ? "none" : "text"));
-    setStatus(t(locale, "placeHint"));
+    setPlaceMode((m) => {
+      if (m === "text") {
+        clearTextBoxUi();
+        return "none";
+      }
+      clearTextBoxUi();
+      return "text";
+    });
+    setStatus(t(locale, "insertTextDragHint"));
   }
+
+  useEffect(() => {
+    if (!textBox) return;
+    const id = window.setTimeout(() => boxInputRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [textBox]);
+
+  useEffect(() => {
+    if (!textBox) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        clearTextBoxUi();
+        setStatus(t(locale, "insertTextDragHint"));
+      } else if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        commitTextBox().catch((err) => setStatus(String(err)));
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [textBox, boxText, insertText, insertFontSize, path, page, locale]);
 
   async function commitFreehand() {
     if (!path || stroke.length < 2) return;
@@ -702,6 +826,11 @@ function App() {
         })
         .join(" ")
     : "";
+
+  const liveTextRect = textDrag
+    ? normalizePdfRect(textDrag.x0, textDrag.y0, textDrag.x1, textDrag.y1)
+    : textBox;
+  const textBoxCss = liveTextRect ? pdfRectToCss(liveTextRect) : null;
 
   const displayPath = saveTarget || path;
   const pathLabel = displayPath
@@ -895,6 +1024,23 @@ function App() {
           </button>
           <button
             type="button"
+            disabled={busy || !textBox}
+            onClick={() => commitTextBox().catch((err) => setStatus(String(err)))}
+          >
+            {t(locale, "insertTextCommit")}
+          </button>
+          <button
+            type="button"
+            disabled={!textBox && !textDrag}
+            onClick={() => {
+              clearTextBoxUi();
+              setStatus(t(locale, "insertTextDragHint"));
+            }}
+          >
+            {t(locale, "insertTextCancel")}
+          </button>
+          <button
+            type="button"
             disabled={busy || !path}
             onClick={pickInsertImage}
           >
@@ -1049,12 +1195,14 @@ function App() {
       <main className="canvas-pane">
         {render ? (
           <div
-            className={`page-frame${drawMode || placeMode !== "none" ? " draw" : ""}`}
+            className={`page-frame${drawMode || placeMode !== "none" ? " draw" : ""}${textBox ? " typing" : ""}`}
             ref={frameRef}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
-            onPointerLeave={onPointerUp}
+            onPointerLeave={() => {
+              if (!textDrag) onPointerUp();
+            }}
           >
             <img
               className="page-image"
@@ -1081,7 +1229,36 @@ function App() {
               {strokePath ? (
                 <path d={strokePath} className="ink-preview" fill="none" />
               ) : null}
+              {liveTextRect && liveTextRect.w > 0 && liveTextRect.h > 0 ? (
+                <rect
+                  x={liveTextRect.x / PDF_SCALE}
+                  y={liveTextRect.y / PDF_SCALE}
+                  width={liveTextRect.w / PDF_SCALE}
+                  height={liveTextRect.h / PDF_SCALE}
+                  className="text-box-frame"
+                />
+              ) : null}
             </svg>
+            {textBox && textBoxCss ? (
+              <textarea
+                ref={boxInputRef}
+                className="text-box-input"
+                style={{
+                  left: textBoxCss.left,
+                  top: textBoxCss.top,
+                  width: Math.max(textBoxCss.width, 24),
+                  height: Math.max(textBoxCss.height, 20),
+                  fontSize: `${(insertFontSize / PDF_SCALE) * (frameRef.current
+                    ? frameRef.current.getBoundingClientRect().height / render.height
+                    : 1)}px`,
+                }}
+                value={boxText}
+                placeholder={t(locale, "insertTextContent")}
+                aria-label={t(locale, "insertTextContent")}
+                onChange={(e) => setBoxText(e.target.value)}
+                onPointerDown={(e) => e.stopPropagation()}
+              />
+            ) : null}
           </div>
         ) : (
           <p className="empty">{t(locale, "noDoc")}</p>

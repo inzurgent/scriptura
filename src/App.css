@@ -267,6 +267,10 @@ button:disabled {
   cursor: crosshair;
 }
 
+.page-frame.typing {
+  cursor: text;
+}
+
 .page-image {
   display: block;
   max-width: 100%;
@@ -298,6 +302,37 @@ button:disabled {
 
 html[data-theme="light"] .ink-preview {
   stroke: #1c4f9c;
+}
+
+.text-box-frame {
+  fill: rgba(0, 0, 0, 0.04);
+  stroke: #000;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+html[data-theme="dark"] .text-box-frame {
+  fill: rgba(255, 255, 255, 0.06);
+  stroke: #000;
+  stroke-width: 2.5;
+  paint-order: stroke fill;
+  filter: drop-shadow(0 0 0.5px #fff);
+}
+
+.text-box-input {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  padding: 2px 4px;
+  box-sizing: border-box;
+  resize: none;
+  border: 2px solid #000;
+  background: rgba(255, 255, 255, 0.92);
+  color: #111;
+  line-height: 1.25;
+  font-family: Helvetica, Arial, sans-serif;
+  outline: none;
+  pointer-events: auto;
 }
 
 .empty {

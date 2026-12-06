@@ -134,6 +134,8 @@ fn main() -> ExitCode {
         720.0,
         "Scriptura insert text",
         Some(16.0),
+        None,
+        None,
         inserted_text.to_str().unwrap(),
     )
     .expect("insert_text");
@@ -143,6 +145,26 @@ fn main() -> ExitCode {
         "inserted text missing: {itext}"
     );
     println!("insert_text ok");
+
+    let inserted_box = out.join("insert-textbox.pdf");
+    scriptura_lib_smoke::insert_text(
+        letter.to_str().unwrap(),
+        0,
+        72.0,
+        500.0,
+        "Scriptura text box region",
+        Some(14.0),
+        Some(240.0),
+        Some(60.0),
+        inserted_box.to_str().unwrap(),
+    )
+    .expect("insert_textbox");
+    let btext = scriptura_lib_smoke::text(inserted_box.to_str().unwrap(), 0).expect("textbox text");
+    assert!(
+        btext.contains("Scriptura text box region"),
+        "textbox text missing: {btext}"
+    );
+    println!("insert_textbox ok");
 
     let inserted_img = out.join("insert-image.pdf");
     scriptura_lib_smoke::insert_image(
@@ -332,6 +354,8 @@ mod scriptura_lib_smoke {
         y: f32,
         text: &str,
         fontsize: Option<f32>,
+        width: Option<f32>,
+        height: Option<f32>,
         out: &str,
     ) -> Result<(), String> {
         pdf::insert_text(&InsertTextRequest {
@@ -341,6 +365,8 @@ mod scriptura_lib_smoke {
             y,
             text: text.into(),
             fontsize,
+            width,
+            height,
             out_path: out.into(),
         })
         .map_err(|e| e.to_string())

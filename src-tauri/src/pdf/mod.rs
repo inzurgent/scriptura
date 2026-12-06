@@ -81,6 +81,9 @@ pub struct InsertTextRequest {
     pub y: f32,
     pub text: String,
     pub fontsize: Option<f32>,
+    /// When both width and height are set (>0), insert as a text box in that rect.
+    pub width: Option<f32>,
+    pub height: Option<f32>,
     pub out_path: String,
 }
 
@@ -125,7 +128,7 @@ mod engine {
     use mupdf::pdf::{
         InsertImageOptions, InsertPdfOptions, PageImageSource, PdfDocument, PdfPage,
     };
-    use mupdf::shape::{Shape, TextOptions};
+    use mupdf::shape::{Shape, TextOptions, TextboxOptions};
     use mupdf::{
         Colorspace, Image, ImageFormat, Matrix, Point, Rect, Size, TextExtractOptions,
         TextPageFlags,
@@ -362,13 +365,27 @@ mod engine {
         let mut pdf_page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
         let fontsize = req.fontsize.unwrap_or(12.0).clamp(4.0, 144.0);
         let mut shape = Shape::new(&mut pdf_page).map_err(map_err)?;
-        let opts = TextOptions {
-            fontsize,
-            ..Default::default()
-        };
-        shape
-            .insert_text(Point::new(req.x, req.y), &req.text, &opts)
-            .map_err(map_err)?;
+        match (req.width, req.height) {
+            (Some(w), Some(h)) if w > 1.0 && h > 1.0 => {
+                let rect = Rect::new(req.x, req.y, req.x + w, req.y + h);
+                let opts = TextboxOptions {
+                    fontsize,
+                    ..Default::default()
+                };
+                shape
+                    .insert_textbox(rect, &req.text, &opts)
+                    .map_err(map_err)?;
+            }
+            _ => {
+                let opts = TextOptions {
+                    fontsize,
+                    ..Default::default()
+                };
+                shape
+                    .insert_text(Point::new(req.x, req.y), &req.text, &opts)
+                    .map_err(map_err)?;
+            }
+        }
         shape.commit(&mut doc, true).map_err(map_err)?;
         ensure_parent(&req.out_path)?;
         doc.save(&req.out_path).map_err(map_err)
