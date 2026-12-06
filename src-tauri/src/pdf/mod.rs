@@ -88,6 +88,15 @@ mod engine {
         PdfError::Message(e.to_string())
     }
 
+    fn ensure_parent(path: &str) -> Result<(), PdfError> {
+        if let Some(parent) = Path::new(path).parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(map_err)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn page_count(path: &str) -> Result<u32, PdfError> {
         let doc = PdfDocument::open(path).map_err(map_err)?;
         let n = doc.page_count().map_err(map_err)?;
@@ -160,6 +169,7 @@ mod engine {
             .insert_text(insert_at, &req.replacement, &opts)
             .map_err(map_err)?;
         shape.commit(&mut doc, true).map_err(map_err)?;
+        ensure_parent(&req.out_path)?;
         doc.save(&req.out_path).map_err(map_err)
     }
 
@@ -174,6 +184,7 @@ mod engine {
                 .map_err(map_err)?;
         }
         let n = out.page_count().map_err(map_err)? as u32;
+        ensure_parent(out_path)?;
         out.save(out_path).map_err(map_err)?;
         Ok(n)
     }
@@ -199,6 +210,7 @@ mod engine {
             .map_err(map_err)?;
         }
         let n = doc.page_count().map_err(map_err)? as u32;
+        ensure_parent(out_path)?;
         doc.save(out_path).map_err(map_err)?;
         Ok(n)
     }
@@ -219,6 +231,7 @@ mod engine {
             doc.move_page(from as usize, to as usize).map_err(map_err)?;
         }
         let n = doc.page_count().map_err(map_err)? as u32;
+        ensure_parent(&req.out_path)?;
         doc.save(&req.out_path).map_err(map_err)?;
         Ok(n)
     }
@@ -239,6 +252,7 @@ mod engine {
             .add_highlight_annotation(quads)
             .map_err(map_err)?;
         pdf_page.update().map_err(map_err)?;
+        ensure_parent(&req.out_path)?;
         doc.save(&req.out_path).map_err(map_err)
     }
 
@@ -249,6 +263,7 @@ mod engine {
         page.add_text_annotation(rect, &req.contents)
             .map_err(map_err)?;
         page.update().map_err(map_err)?;
+        ensure_parent(&req.out_path)?;
         doc.save(&req.out_path).map_err(map_err)
     }
 
@@ -265,6 +280,7 @@ mod engine {
             .collect();
         page.add_ink_annotation(strokes).map_err(map_err)?;
         page.update().map_err(map_err)?;
+        ensure_parent(&req.out_path)?;
         doc.save(&req.out_path).map_err(map_err)
     }
 
