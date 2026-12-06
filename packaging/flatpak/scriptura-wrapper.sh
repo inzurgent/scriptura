@@ -14,6 +14,10 @@ export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export WEBKIT_DISABLE_COMPOSITING_MODE=1
 export __NV_DISABLE_EXPLICIT_SYNC=1
 
+# Prefer xdg-desktop-portal file dialogs so Gtk does not probe host mounts
+# under /run/media (avoids "Failed to measure available space" spam).
+export GTK_USE_PORTAL="${GTK_USE_PORTAL:-1}"
+
 # Pick a backend that matches an available display. Never force x11 when
 # only Wayland works; never clear WAYLAND_DISPLAY.
 if [ -n "${WAYLAND_DISPLAY:-}" ]; then

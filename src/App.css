@@ -337,16 +337,20 @@ html[data-theme="dark"] .text-box-frame {
   position: absolute;
   z-index: 2;
   margin: 0;
-  padding: 2px 4px;
+  padding: 2px 6px;
   box-sizing: border-box;
   resize: none;
+  overflow: hidden;
+  white-space: pre;
   border: 2px solid #000;
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.96);
   color: #111;
   line-height: 1.25;
   font-family: Helvetica, Arial, sans-serif;
   outline: none;
   pointer-events: auto;
+  min-width: 3rem;
+  min-height: 1.2em;
 }
 
 .empty {

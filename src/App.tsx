@@ -63,6 +63,47 @@ function rectsOverlap(
   return !(a.x1 < b.x0 || a.x0 > b.x1 || a.y1 < b.y0 || a.y0 > b.y1);
 }
 
+/** Build a readable horizontal edit box from a PDF word/line hit. */
+function fitTextOverlayBox(
+  text: string,
+  fontsize: number,
+  bbox: { x0: number; y0: number; x1: number; y1: number },
+): { x: number; y: number; w: number; h: number } {
+  const fs = Math.max(6, fontsize || 12);
+  const x = Math.min(bbox.x0, bbox.x1);
+  const y = Math.min(bbox.y0, bbox.y1);
+  let w = Math.abs(bbox.x1 - bbox.x0);
+  let h = Math.abs(bbox.y1 - bbox.y0);
+
+  // Estimate advance width (Helvetica-ish) so short glyph bboxes don't clip.
+  const sample = text.trim() || "W";
+  let measured = fs * sample.length * 0.62;
+  try {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.font = `${fs}px Helvetica, Arial, sans-serif`;
+      measured = ctx.measureText(sample).width;
+    }
+  } catch {
+    // keep estimate
+  }
+
+  const minW = Math.max(measured + fs * 0.5, fs * 4, 36);
+  const minH = Math.max(fs * 1.35, 14);
+
+  // MuPDF sometimes yields a tall/narrow clip; force a horizontal reading box.
+  if (w < minW || h > w * 1.6) {
+    w = Math.max(w, minW);
+    h = minH;
+  } else {
+    w = Math.max(w, minW);
+    h = Math.max(h, minH);
+  }
+
+  return { x, y, w, h };
+}
+
 const FIXTURE_ROOT =
   "/cursor/stores/bc-f11e245c-ab73-44fc-b89b-d4b702573edd/docs/fixtures";
 
@@ -521,15 +562,18 @@ function App() {
     setDrawMode(false);
     setPlaceMode("none");
     setTextDrag(null);
-    setEditTarget({ x0: hit.x0, y0: hit.y0, x1: hit.x1, y1: hit.y1 });
-    setTextBox({
-      x: hit.x0,
-      y: hit.y0,
-      w: Math.max(hit.x1 - hit.x0, 12),
-      h: Math.max(hit.y1 - hit.y0, 12),
+    const fs = Math.round(hit.fontsize) || 12;
+    const box = fitTextOverlayBox(hit.text, fs, hit);
+    // Redact the real glyph bounds; overlay can be wider for readability.
+    setEditTarget({
+      x0: Math.min(hit.x0, hit.x1),
+      y0: Math.min(hit.y0, hit.y1),
+      x1: Math.max(hit.x0, hit.x1),
+      y1: Math.max(hit.y0, hit.y1),
     });
+    setTextBox(box);
     setBoxText(hit.text);
-    setInsertFontSize(Math.round(hit.fontsize) || 12);
+    setInsertFontSize(fs);
     setStatus(t(locale, "editTextHint"));
   }
 
@@ -1060,7 +1104,29 @@ function App() {
   const liveTextRect = textDrag
     ? normalizePdfRect(textDrag.x0, textDrag.y0, textDrag.x1, textDrag.y1)
     : textBox;
-  const textBoxCss = liveTextRect ? pdfRectToCss(liveTextRect) : null;
+  const overlayBox =
+    textBox && editTarget
+      ? fitTextOverlayBox(boxText || " ", insertFontSize, {
+          x0: textBox.x,
+          y0: textBox.y,
+          x1: textBox.x + textBox.w,
+          y1: textBox.y + textBox.h,
+        })
+      : textBox && liveTextRect
+        ? fitTextOverlayBox(boxText || insertText || " ", insertFontSize, {
+            x0: liveTextRect.x,
+            y0: liveTextRect.y,
+            x1: liveTextRect.x + liveTextRect.w,
+            y1: liveTextRect.y + liveTextRect.h,
+          })
+        : liveTextRect;
+  const textBoxCss = overlayBox ? pdfRectToCss(overlayBox) : null;
+  const overlayFontCss = (() => {
+    if (!render || !frameRef.current) return insertFontSize;
+    const frame = frameRef.current.getBoundingClientRect();
+    // PDF points → CSS px using the displayed page scale (not / PDF_SCALE alone).
+    return insertFontSize * (frame.height / (render.height * PDF_SCALE));
+  })();
 
   const displayPath = saveTarget || path;
   const pathLabel = displayPath
@@ -1497,12 +1563,12 @@ function App() {
               {strokePath ? (
                 <path d={strokePath} className="ink-preview" fill="none" />
               ) : null}
-              {liveTextRect && liveTextRect.w > 0 && liveTextRect.h > 0 ? (
+              {overlayBox && overlayBox.w > 0 && overlayBox.h > 0 ? (
                 <rect
-                  x={liveTextRect.x / PDF_SCALE}
-                  y={liveTextRect.y / PDF_SCALE}
-                  width={liveTextRect.w / PDF_SCALE}
-                  height={liveTextRect.h / PDF_SCALE}
+                  x={overlayBox.x / PDF_SCALE}
+                  y={overlayBox.y / PDF_SCALE}
+                  width={overlayBox.w / PDF_SCALE}
+                  height={overlayBox.h / PDF_SCALE}
                   className="text-box-frame"
                 />
               ) : null}
@@ -1511,14 +1577,14 @@ function App() {
               <textarea
                 ref={boxInputRef}
                 className="text-box-input"
+                rows={1}
                 style={{
                   left: textBoxCss.left,
                   top: textBoxCss.top,
-                  width: Math.max(textBoxCss.width, 24),
-                  height: Math.max(textBoxCss.height, 20),
-                  fontSize: `${(insertFontSize / PDF_SCALE) * (frameRef.current
-                    ? frameRef.current.getBoundingClientRect().height / render.height
-                    : 1)}px`,
+                  width: Math.max(textBoxCss.width, overlayFontCss * 4),
+                  height: Math.max(textBoxCss.height, overlayFontCss * 1.35),
+                  fontSize: `${overlayFontCss}px`,
+                  lineHeight: "1.25",
                 }}
                 value={boxText}
                 placeholder={t(locale, "insertTextContent")}
