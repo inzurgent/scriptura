@@ -2,6 +2,9 @@
   "appName": "Scriptura",
   "tagline": "Open-Source-PDF-Editor für Linux & Windows",
   "open": "PDF öffnen…",
+  "dropPdf": "PDF zum Öffnen ablegen",
+  "dropPdfHint": "Loslassen, um dieses PDF zu öffnen",
+  "dropPdfInvalid": "Eine .pdf-Datei ablegen, um sie zu öffnen.",
   "save": "Speichern",
   "saveAs": "Speichern unter…",
   "unsavedTitle": "Ungespeicherte Änderungen",
@@ -65,7 +68,7 @@
   "fixtures": "Testdatei laden",
   "prev": "Zurück",
   "next": "Weiter",
-  "noDoc": "PDF öffnen oder Testdatei laden.",
+  "noDoc": "PDF öffnen, hier ablegen oder Testdatei laden.",
   "working": "Arbeitet…",
   "done": "Fertig",
   "hits": "Treffer"

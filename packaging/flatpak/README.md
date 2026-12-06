@@ -43,7 +43,8 @@ On launch, stderr should show:
 `scriptura-wrapper: … GDK_BACKEND=wayland GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix`
 
 **Should not** show `stdbuf: failed to run command 'filter_stderr'` (fixed in bazzite-12).  
-**Should not** spam `Gtk-WARNING **: Failed to measure available space` for `/run/media/...`.
+**Should not** spam `Gtk-WARNING **: Failed to measure available space` for `/run/media/...`.  
+**New in bazzite-12:** drag-and-drop a `.pdf` onto the window to open it.
 
 ## Display / crash / warning history
 

@@ -2,6 +2,9 @@
   "appName": "Scriptura",
   "tagline": "Open-source PDF editor for Linux & Windows",
   "open": "Open PDF…",
+  "dropPdf": "Drop PDF to open",
+  "dropPdfHint": "Release to open this PDF",
+  "dropPdfInvalid": "Drop a .pdf file to open it.",
   "save": "Save",
   "saveAs": "Save as…",
   "unsavedTitle": "Unsaved changes",
@@ -65,7 +68,7 @@
   "fixtures": "Load fixture",
   "prev": "Previous",
   "next": "Next",
-  "noDoc": "Open a PDF or load a fixture to begin.",
+  "noDoc": "Open a PDF, drop one here, or load a fixture to begin.",
   "working": "Working…",
   "done": "Done",
   "hits": "hits"

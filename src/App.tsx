@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { availableLocales, detectLocale, t, type Locale } from "./i18n";
@@ -193,10 +194,12 @@ function App() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
   const dirtyRef = useRef(false);
   const localeRef = useRef(locale);
+  const openPathRef = useRef<(docPath: string) => Promise<void>>(async () => {});
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -255,7 +258,8 @@ function App() {
     };
     window.addEventListener("beforeunload", onBeforeUnload);
 
-    let unlisten: (() => void) | undefined;
+    let unlistenClose: (() => void) | undefined;
+    let unlistenDrop: (() => void) | undefined;
     getCurrentWindow()
       .onCloseRequested(async (event) => {
         if (!dirtyRef.current) return;
@@ -271,13 +275,42 @@ function App() {
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        unlistenClose = fn;
+      })
+      .catch(console.error);
+
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const kind = event.payload.type;
+        if (kind === "enter" || kind === "over") {
+          const paths = kind === "enter" ? event.payload.paths : null;
+          if (paths && paths.length && !pickPdfFromPaths(paths)) {
+            setDragOver(false);
+            return;
+          }
+          setDragOver(true);
+          return;
+        }
+        if (kind === "leave") {
+          setDragOver(false);
+          return;
+        }
+        if (kind === "drop") {
+          setDragOver(false);
+          openDroppedPaths(event.payload.paths).catch((err) =>
+            setStatus(String(err)),
+          );
+        }
+      })
+      .then((fn) => {
+        unlistenDrop = fn;
       })
       .catch(console.error);
 
     return () => {
       window.removeEventListener("beforeunload", onBeforeUnload);
-      unlisten?.();
+      unlistenClose?.();
+      unlistenDrop?.();
     };
   }, []);
 
@@ -341,6 +374,21 @@ function App() {
     } finally {
       setBusy(false);
     }
+  }
+  openPathRef.current = openPath;
+
+  function pickPdfFromPaths(paths: string[]): string | null {
+    const pdf = paths.find((p) => /\.pdf$/i.test(p));
+    return pdf ?? null;
+  }
+
+  async function openDroppedPaths(paths: string[]) {
+    const pdf = pickPdfFromPaths(paths);
+    if (!pdf) {
+      setStatus(t(locale, "dropPdfInvalid"));
+      return;
+    }
+    await openPathRef.current(pdf);
   }
 
   async function openDialog() {
@@ -1134,7 +1182,24 @@ function App() {
     : "—";
 
   return (
-    <div className="shell">
+    <div
+      className={`shell${dragOver ? " drag-over" : ""}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onDrop={(e) => {
+        // Keep the webview from navigating; Tauri onDragDropEvent carries paths.
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      {dragOver ? (
+        <div className="drop-overlay" role="status" aria-live="polite">
+          <p className="drop-overlay-title">{t(locale, "dropPdf")}</p>
+          <p className="drop-overlay-hint">{t(locale, "dropPdfHint")}</p>
+        </div>
+      ) : null}
       <header className="topbar">
         <div className="brand-block">
           <p className="brand">{t(locale, "appName")}</p>
