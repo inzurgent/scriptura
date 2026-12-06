@@ -22,11 +22,12 @@ separate-locales: false
 
 finish-args:
   - --share=ipc
-  # Grant both: Plasma Wayland needs the Wayland socket for XWayland/GTK init;
-  # wrapper prefers X11 when DISPLAY is set (avoids WebKit Error 71).
+  # Both display protocols. On Plasma Wayland, GTK needs the Wayland socket;
+  # do not force GDK_BACKEND=x11 (that caused "Failed to initialize GTK").
   - --socket=wayland
   - --socket=fallback-x11
   - --socket=x11
+  - --socket=session-bus
   - --device=dri
   - --socket=cups
   - --share=network
@@ -39,8 +40,8 @@ finish-args:
   - --device=all
   - --env=TESSDATA_PREFIX=/app/share/tessdata
   - --env=SANE_CONFIG_DIR=/app/etc/sane.d
-  # Defaults; wrapper may unset WAYLAND_DISPLAY when DISPLAY is set
-  - --env=GDK_BACKEND=x11
+  # WebKit/NVIDIA Wayland Error 71 mitigations (wrapper also sets these).
+  # Intentionally NOT setting GDK_BACKEND here — wrapper chooses from env.
   - --env=WEBKIT_DISABLE_DMABUF_RENDERER=1
   - --env=WEBKIT_DISABLE_COMPOSITING_MODE=1
   - --env=__NV_DISABLE_EXPLICIT_SYNC=1

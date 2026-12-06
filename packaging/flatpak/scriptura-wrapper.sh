@@ -1,27 +1,31 @@
 #!/bin/sh
 # Scriptura Flatpak entrypoint — Bazzite / Plasma / NVIDIA.
 #
-# Goals:
-# 1) GTK must see a display (needs Wayland *and* X11 sockets in the Flatpak
-#    so XWayland works on Plasma Wayland).
-# 2) Avoid WebKitGTK Wayland Error 71 — prefer X11/XWayland when DISPLAY is set.
+# History:
+# - Native Wayland + WebKit → Gdk Error 71 (dmabuf/explicit sync)
+# - X11-only sockets → Failed to initialize GTK (no display)
+# - Wayland+X11 but unset WAYLAND_DISPLAY + GDK_BACKEND=x11 → still
+#   Failed to initialize GTK on Plasma (XWayland not usable; Wayland was)
 #
-# Manifest grants --socket=wayland and --socket=x11. We only strip Wayland
-# from the *process* env when an X11 display is available.
+# Strategy: keep the compositor Wayland provides. Mitigate WebKit Error 71
+# with DMABUF/NVIDIA env — do NOT strip WAYLAND_DISPLAY.
 
-export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
-export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
-export __NV_DISABLE_EXPLICIT_SYNC="${__NV_DISABLE_EXPLICIT_SYNC:-1}"
+export WEBKIT_DISABLE_DMABUF_RENDERER=1
+export WEBKIT_DISABLE_COMPOSITING_MODE=1
+export __NV_DISABLE_EXPLICIT_SYNC=1
 
-if [ -n "${DISPLAY:-}" ]; then
-  # Prefer X11 / XWayland (avoids Gdk Error 71 on NVIDIA Wayland).
-  unset WAYLAND_DISPLAY
-  unset WAYLAND_SOCKET
-  unset WAYLAND_DISPLAY_PRIMARY
+# Pick a backend that matches an available display. Never force x11 when
+# only Wayland works; never clear WAYLAND_DISPLAY.
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  export GDK_BACKEND=wayland
+elif [ -n "${DISPLAY:-}" ]; then
   export GDK_BACKEND=x11
 else
-  # No X11 display — stay on Wayland if present (pure Wayland hosts).
-  export GDK_BACKEND="${GDK_BACKEND:-wayland}"
+  # Last resort: let GTK probe.
+  unset GDK_BACKEND
 fi
+
+# Diagnostics (harmless): helps `flatpak run -v` / user bug reports.
+echo "scriptura-wrapper: DISPLAY=${DISPLAY-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY-} GDK_BACKEND=${GDK_BACKEND-}" >&2
 
 exec /app/bin/scriptura-bin "$@"
