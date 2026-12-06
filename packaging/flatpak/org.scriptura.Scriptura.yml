@@ -22,8 +22,10 @@ separate-locales: false
 
 finish-args:
   - --share=ipc
+  # X11 only — do NOT grant Wayland. WebKitGTK+NVIDIA dies with Error 71 on
+  # Bazzite when the Wayland socket is available (GDK_BACKEND=x11 is ignored).
+  - --socket=x11
   - --socket=fallback-x11
-  - --socket=wayland
   - --device=dri
   - --socket=cups
   - --share=network
@@ -36,8 +38,7 @@ finish-args:
   - --device=all
   - --env=TESSDATA_PREFIX=/app/share/tessdata
   - --env=SANE_CONFIG_DIR=/app/etc/sane.d
-  # Bazzite / NVIDIA / Wayland: avoid WebKitGTK Error 71 instant crash
-  # (wrapper also sets these; finish-args make them visible in flatpak info)
+  # Belt-and-suspenders with wrapper (unsets WAYLAND_DISPLAY)
   - --env=GDK_BACKEND=x11
   - --env=WEBKIT_DISABLE_DMABUF_RENDERER=1
   - --env=WEBKIT_DISABLE_COMPOSITING_MODE=1

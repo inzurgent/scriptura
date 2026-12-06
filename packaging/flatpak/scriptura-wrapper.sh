@@ -1,25 +1,19 @@
 #!/bin/sh
-# Scriptura Flatpak entrypoint — survive Bazzite / NVIDIA / Wayland.
+# Scriptura Flatpak entrypoint — force X11/XWayland on Bazzite / NVIDIA.
 #
-# Without this, Tauri/WebKitGTK often dies immediately with:
+# Host Wayland + WebKitGTK causes instant quit:
 #   Gdk-Message: Error 71 (Protocol error) dispatching to Wayland display.
-# See: https://github.com/tauri-apps/tauri/issues/10702
-#      https://github.com/ublue-os/bazzite/issues/3539
-#
-# Defaults (overridable via flatpak override --env=...):
-#   GDK_BACKEND=x11                          → XWayland (most reliable on Bazzite)
-#   WEBKIT_DISABLE_DMABUF_RENDERER=1         → avoid dmabuf/explicit-sync crash
-#   __NV_DISABLE_EXPLICIT_SYNC=1             → NVIDIA Wayland quirk
-#   WEBKIT_DISABLE_COMPOSITING_MODE=1        → extra WebKit stability
+# GDK_BACKEND=x11 alone is NOT enough while WAYLAND_DISPLAY is set / Wayland
+# socket is granted — GTK still prefers Wayland. Strip Wayland from the env.
 
-: "${GDK_BACKEND:=x11}"
-: "${WEBKIT_DISABLE_DMABUF_RENDERER:=1}"
-: "${WEBKIT_DISABLE_COMPOSITING_MODE:=1}"
-: "${__NV_DISABLE_EXPLICIT_SYNC:=1}"
+# Deny Wayland to this process (manifest also omits --socket=wayland).
+unset WAYLAND_DISPLAY
+unset WAYLAND_SOCKET
+unset WAYLAND_DISPLAY_PRIMARY
 
-export GDK_BACKEND
-export WEBKIT_DISABLE_DMABUF_RENDERER
-export WEBKIT_DISABLE_COMPOSITING_MODE
-export __NV_DISABLE_EXPLICIT_SYNC
+export GDK_BACKEND=x11
+export WEBKIT_DISABLE_DMABUF_RENDERER=1
+export WEBKIT_DISABLE_COMPOSITING_MODE=1
+export __NV_DISABLE_EXPLICIT_SYNC=1
 
 exec /app/bin/scriptura-bin "$@"

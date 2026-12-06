@@ -27,21 +27,35 @@ Gdk-Message: Error 71 (Protocol error) dispatching to Wayland display.
 | `WEBKIT_DISABLE_COMPOSITING_MODE` | `1` |
 | `__NV_DISABLE_EXPLICIT_SYNC` | `1` |
 
-### Interim workaround (old bundle, before reinstall)
+### Interim workaround (old bundle — GDK_BACKEND alone is not enough)
+
+Flatpak still grants Wayland unless the socket is revoked. Use:
 
 ```bash
-GDK_BACKEND=x11 flatpak run org.scriptura.Scriptura
-# or:
-WEBKIT_DISABLE_DMABUF_RENDERER=1 flatpak run org.scriptura.Scriptura
-```
-
-Persistent override without reinstalling:
-
-```bash
-flatpak override --user \
+flatpak run --nosocket=wayland --socket=x11 \
   --env=GDK_BACKEND=x11 \
   --env=WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+  --env=WEBKIT_DISABLE_COMPOSITING_MODE=1 \
   org.scriptura.Scriptura
+```
+
+One-liner env-only (if you already overrode sockets):
+
+```bash
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET GDK_BACKEND=x11 \
+  WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+  flatpak run --nosocket=wayland --socket=x11 org.scriptura.Scriptura
+```
+
+Persistent fix without waiting for a new bundle:
+
+```bash
+flatpak override --user --nosocket=wayland --socket=x11 \
+  --env=GDK_BACKEND=x11 \
+  --env=WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+  --env=WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+  org.scriptura.Scriptura
+flatpak run org.scriptura.Scriptura
 ```
 
 ## Build the `.flatpak`
@@ -86,7 +100,8 @@ If a USB scanner is missing: `flatpak override --user --device=all org.scriptura
 
 | Permission / env | Why |
 |------------------|-----|
-| Wayland / X11 / dri | GUI + GPU (app defaults to X11 via `GDK_BACKEND`) |
+| **X11 only** (no Wayland socket) | Avoid WebKitGTK Error 71 on Bazzite/NVIDIA |
+| dri | GPU |
 | cups | Print |
 | network | Extra OCR packs |
 | xdg-documents, download, pictures | Common PDF locations |
