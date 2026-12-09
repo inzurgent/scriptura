@@ -156,13 +156,6 @@ fn resolve_scanimage_path() -> Option<ScanimagePath> {
     None
 }
 
-fn which_scanimage() -> Option<String> {
-    resolve_scanimage_path().map(|p| match p {
-        ScanimagePath::Host => "flatpak-spawn --host scanimage".into(),
-        ScanimagePath::Local => "scanimage".into(),
-    })
-}
-
 /// Run scanimage with either host or local invoker.
 fn scanimage_output(path: ScanimagePath, args: &[&str]) -> Result<Output, ScanError> {
     let mut cmd = match path {
