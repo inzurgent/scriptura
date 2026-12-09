@@ -308,7 +308,9 @@ fn documents_scan_dir() -> Result<String, String> {
 
 #[tauri::command]
 fn ensure_writable_dir(path: String) -> Result<String, String> {
-    scan::ensure_writable_dir(&path).map_err(err_str)
+    scan::ensure_writable_dir(&path)
+        .map(|p| p.display().to_string())
+        .map_err(err_str)
 }
 
 #[tauri::command]
