@@ -662,6 +662,7 @@ mod scriptura_lib_smoke {
                 color_mode: "color".into(),
                 ocr_after,
                 ocr_languages: "eng".into(),
+                page_size: "auto".into(),
             },
             append_to: None,
             output_pdf: out.into(),

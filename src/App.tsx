@@ -47,6 +47,45 @@ type ScanDevice = {
   backend: string;
 };
 
+type ScanBackendInfo = {
+  platform: string;
+  backend: string;
+  scanimage: string | null;
+  notes: string;
+};
+
+const SCAN_PREFS_KEY = "scriptura.scanPrefs";
+
+type ScanPrefs = {
+  deviceId: string;
+  dpi: number;
+  colorMode: string;
+  pageSize: string;
+  pages: number;
+  ocrAfter: boolean;
+};
+
+function loadScanPrefs(): Partial<ScanPrefs> {
+  try {
+    const raw = localStorage.getItem(SCAN_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<ScanPrefs>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveScanPrefs(prefs: ScanPrefs) {
+  try {
+    localStorage.setItem(SCAN_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+const SCAN_DPI_OPTIONS = [100, 150, 200, 300, 600];
+
 type TextHit = {
   page: number;
   text: string;
@@ -163,9 +202,26 @@ function App() {
   const [findHits, setFindHits] = useState<SearchHit[]>([]);
   const [ocrLang, setOcrLang] = useState("eng");
   const [scanDevices, setScanDevices] = useState<ScanDevice[]>([]);
-  const [scanDeviceId, setScanDeviceId] = useState("");
-  const [scanPages, setScanPages] = useState(1);
-  const [scanOcrAfter, setScanOcrAfter] = useState(false);
+  const [scanDeviceId, setScanDeviceId] = useState(
+    () => loadScanPrefs().deviceId ?? "",
+  );
+  const [scanPages, setScanPages] = useState(
+    () => loadScanPrefs().pages ?? 1,
+  );
+  const [scanOcrAfter, setScanOcrAfter] = useState(
+    () => loadScanPrefs().ocrAfter ?? false,
+  );
+  const [scanDpi, setScanDpi] = useState(() => loadScanPrefs().dpi ?? 200);
+  const [scanColorMode, setScanColorMode] = useState(
+    () => loadScanPrefs().colorMode ?? "color",
+  );
+  const [scanPageSize, setScanPageSize] = useState(
+    () => loadScanPrefs().pageSize ?? "auto",
+  );
+  const [scanDialogOpen, setScanDialogOpen] = useState(false);
+  const [scanListing, setScanListing] = useState(false);
+  const [scanListError, setScanListError] = useState<string | null>(null);
+  const [scanBackend, setScanBackend] = useState<ScanBackendInfo | null>(null);
   const [drawMode, setDrawMode] = useState(false);
   const [placeMode, setPlaceMode] = useState<"none" | "text" | "image">("none");
   const [insertText, setInsertText] = useState("");
@@ -224,8 +280,19 @@ function App() {
 
   useEffect(() => {
     invoke<AppInfo>("app_info").then(setInfo).catch(console.error);
-    refreshScanners().catch(() => undefined);
+    invoke<ScanBackendInfo>("scan_backend_info")
+      .then(setScanBackend)
+      .catch(console.error);
   }, []);
+
+  useEffect(() => {
+    if (!scanDialogOpen) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setScanDialogOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [scanDialogOpen]);
 
   useEffect(() => {
     applyResolvedTheme(resolveTheme(themePref));
@@ -328,17 +395,33 @@ function App() {
   }, []);
 
   async function refreshScanners() {
+    setScanListing(true);
+    setScanListError(null);
     try {
+      const info = await invoke<ScanBackendInfo>("scan_backend_info").catch(
+        () => null,
+      );
+      if (info) setScanBackend(info);
       const devices = await invoke<ScanDevice[]>("scan_list_devices");
       setScanDevices(devices);
       setScanDeviceId((current) => {
+        const remembered = loadScanPrefs().deviceId ?? current;
+        if (devices.some((d) => d.id === remembered)) return remembered;
         if (devices.some((d) => d.id === current)) return current;
         return devices[0]?.id ?? "";
       });
     } catch (e) {
       setScanDevices([]);
-      setStatus(String(e));
+      setScanDeviceId("");
+      setScanListError(String(e));
+    } finally {
+      setScanListing(false);
     }
+  }
+
+  async function openScanDialog() {
+    setScanDialogOpen(true);
+    await refreshScanners();
   }
 
   const refresh = useCallback(async (docPath: string, pageIndex: number) => {
@@ -1273,11 +1356,24 @@ function App() {
   }
 
   async function doHardwareScan() {
+    if (scanBackend?.platform === "windows") {
+      setStatus(t(locale, "scanUnavailableWindows"));
+      return;
+    }
     if (!scanDeviceId) {
-      setStatus("No scanner selected");
+      setStatus(t(locale, "scanEmpty"));
       return;
     }
     if (!(await confirmDiscard())) return;
+    saveScanPrefs({
+      deviceId: scanDeviceId,
+      dpi: scanDpi,
+      colorMode: scanColorMode,
+      pageSize: scanPageSize,
+      pages: scanPages,
+      ocrAfter: scanOcrAfter,
+    });
+    setScanDialogOpen(false);
     await applyMutation(
       "scan",
       async (out) => {
@@ -1285,10 +1381,11 @@ function App() {
           job: {
             deviceId: scanDeviceId,
             settings: {
-              dpi: 200,
-              colorMode: "color",
+              dpi: scanDpi,
+              colorMode: scanColorMode,
               ocrAfter: scanOcrAfter,
               ocrLanguages: ocrLang,
+              pageSize: scanPageSize,
             },
             appendTo: null,
             outputPdf: out,
@@ -1766,52 +1863,155 @@ function App() {
 
         <div className="tool-group">
           <span className="tool-label">{t(locale, "scanHardware")}</span>
-          <select
-            className="tool-select"
-            value={scanDeviceId}
-            onChange={(e) => setScanDeviceId(e.target.value)}
-            aria-label={t(locale, "scanDevice")}
-          >
-            {scanDevices.length === 0 ? (
-              <option value="">—</option>
-            ) : (
-              scanDevices.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.label}
-                </option>
-              ))
-            )}
-          </select>
-          <input
-            className="tool-pages"
-            type="number"
-            min={1}
-            max={20}
-            value={scanPages}
-            onChange={(e) => setScanPages(Number(e.target.value) || 1)}
-            aria-label={t(locale, "scanPages")}
-            title={t(locale, "scanPages")}
-          />
-          <label className="check tool-check">
-            <input
-              type="checkbox"
-              checked={scanOcrAfter}
-              onChange={(e) => setScanOcrAfter(e.target.checked)}
-            />
-            {t(locale, "scanOcrAfter")}
-          </label>
-          <button type="button" disabled={busy} onClick={refreshScanners}>
-            {t(locale, "scanRefresh")}
-          </button>
-          <button
-            type="button"
-            disabled={busy || !scanDeviceId}
-            onClick={doHardwareScan}
-          >
+          <button type="button" disabled={busy} onClick={openScanDialog}>
             {t(locale, "scanHardware")}
           </button>
         </div>
       </div>
+
+      {scanDialogOpen ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setScanDialogOpen(false);
+          }}
+        >
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="scan-dialog-title"
+          >
+            <h2 id="scan-dialog-title" className="modal-title">
+              {t(locale, "scanDialogTitle")}
+            </h2>
+            <p className="modal-hint">{t(locale, "scanDialogHint")}</p>
+
+            {scanBackend?.platform === "windows" ? (
+              <p className="modal-empty">{t(locale, "scanUnavailableWindows")}</p>
+            ) : scanListing && scanDevices.length === 0 && !scanListError ? (
+              <p className="modal-empty">{t(locale, "scanListing")}</p>
+            ) : scanListError ? (
+              <p className="modal-empty">
+                {t(locale, "scanListError")}: {scanListError}
+              </p>
+            ) : scanDevices.length === 0 ? (
+              <p className="modal-empty">{t(locale, "scanEmpty")}</p>
+            ) : (
+              <ul className="scan-device-list" role="listbox" aria-label={t(locale, "scanDevice")}>
+                {scanDevices.map((d) => (
+                  <li key={d.id}>
+                    <label className="scan-device-option">
+                      <input
+                        type="radio"
+                        name="scan-device"
+                        value={d.id}
+                        checked={scanDeviceId === d.id}
+                        onChange={() => setScanDeviceId(d.id)}
+                      />
+                      <span className="scan-device-label">
+                        <span className="scan-device-name">{d.label}</span>
+                        <span className="scan-device-id">{d.id}</span>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {scanBackend?.platform !== "windows" ? (
+              <div className="modal-options">
+                <label className="field">
+                  {t(locale, "scanColorMode")}
+                  <select
+                    value={scanColorMode}
+                    onChange={(e) => setScanColorMode(e.target.value)}
+                  >
+                    <option value="color">{t(locale, "scanColorColor")}</option>
+                    <option value="gray">{t(locale, "scanColorGray")}</option>
+                    <option value="lineart">{t(locale, "scanColorLineart")}</option>
+                  </select>
+                </label>
+                <label className="field">
+                  {t(locale, "scanDpi")}
+                  <select
+                    value={scanDpi}
+                    onChange={(e) => setScanDpi(Number(e.target.value) || 200)}
+                  >
+                    {SCAN_DPI_OPTIONS.map((dpi) => (
+                      <option key={dpi} value={dpi}>
+                        {dpi}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  {t(locale, "scanPageSize")}
+                  <select
+                    value={scanPageSize}
+                    onChange={(e) => setScanPageSize(e.target.value)}
+                  >
+                    <option value="auto">{t(locale, "scanPageAuto")}</option>
+                    <option value="a4">{t(locale, "scanPageA4")}</option>
+                    <option value="letter">{t(locale, "scanPageLetter")}</option>
+                    <option value="legal">{t(locale, "scanPageLegal")}</option>
+                    <option value="a5">{t(locale, "scanPageA5")}</option>
+                  </select>
+                </label>
+                <label className="field">
+                  {t(locale, "scanPages")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={scanPages}
+                    onChange={(e) => setScanPages(Number(e.target.value) || 1)}
+                  />
+                </label>
+                <label className="check field-wide">
+                  <input
+                    type="checkbox"
+                    checked={scanOcrAfter}
+                    onChange={(e) => setScanOcrAfter(e.target.checked)}
+                  />
+                  {t(locale, "scanOcrAfter")}
+                </label>
+              </div>
+            ) : null}
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={scanListing}
+                onClick={() => refreshScanners()}
+              >
+                {t(locale, "scanRefresh")}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setScanDialogOpen(false)}
+              >
+                {t(locale, "scanCancel")}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  scanListing ||
+                  scanBackend?.platform === "windows" ||
+                  !scanDeviceId
+                }
+                onClick={doHardwareScan}
+              >
+                {t(locale, "scanStart")}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <p className="status" role="status">
         <strong>{t(locale, "status")}:</strong> {status || "—"}

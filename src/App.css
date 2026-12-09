@@ -418,6 +418,141 @@ html[data-theme="dark"] .text-box-frame {
   margin-top: 3rem;
 }
 
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: color-mix(in srgb, var(--ink) 42%, transparent);
+}
+
+.modal {
+  width: min(28rem, 100%);
+  max-height: min(90vh, 40rem);
+  overflow: auto;
+  padding: 1rem 1.15rem 1.1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  box-shadow: 0 18px 40px var(--shadow);
+  display: grid;
+  gap: 0.75rem;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.modal-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.modal-empty {
+  margin: 0;
+  padding: 0.75rem 0.85rem;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent-2) 12%, var(--control-bg));
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+}
+
+.scan-device-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+  max-height: 11rem;
+  overflow: auto;
+}
+
+.scan-device-list li {
+  margin: 0;
+}
+
+.scan-device-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  background: var(--control-bg);
+  cursor: pointer;
+  text-align: left;
+}
+
+.scan-device-option:has(input:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--control-bg));
+}
+
+.scan-device-option input {
+  margin-top: 0.15rem;
+  flex: 0 0 auto;
+}
+
+.scan-device-label {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.scan-device-name {
+  font-size: 0.92rem;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.scan-device-id {
+  font-size: 0.72rem;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.modal-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.55rem 0.65rem;
+}
+
+.modal-options .field-wide {
+  grid-column: 1 / -1;
+}
+
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  margin-top: 0.15rem;
+}
+
+.modal-actions .btn-secondary {
+  border-color: var(--line);
+  background: var(--control-bg);
+  color: var(--ink);
+}
+
+@media (max-width: 520px) {
+  .modal-options {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 900px) {
   .tool-group {
     border-right: none;

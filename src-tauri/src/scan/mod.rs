@@ -22,6 +22,13 @@ pub struct ScanSettings {
     pub color_mode: String, // "color" | "gray" | "lineart"
     pub ocr_after: bool,
     pub ocr_languages: String,
+    /// Paper size hint for SANE: "auto" | "a4" | "letter" | "legal" | "a5".
+    #[serde(default = "default_page_size")]
+    pub page_size: String,
+}
+
+fn default_page_size() -> String {
+    "auto".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,9 +105,8 @@ pub fn list_devices() -> Result<Vec<ScanDevice>, ScanError> {
     }
     #[cfg(target_os = "windows")]
     {
-        Err(ScanError::Message(
-            "WIA device enumeration not implemented yet — use images→PDF".into(),
-        ))
+        // Soft empty list so the UI can show a clear “not available yet” dialog.
+        Ok(Vec::new())
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
@@ -223,22 +229,27 @@ fn scan_to_pdf_sane(job: &ScanJob) -> Result<u32, ScanError> {
         "lineart" | "bw" | "binary" => "Lineart",
         _ => "Color",
     };
+    let area = page_size_mm(&job.settings.page_size);
 
     let tmp = tempfile_dir()?;
     let mut images: Vec<String> = Vec::new();
     for i in 0..pages {
         let png = tmp.join(format!("scan-{i}.png"));
-        let status = Command::new("scanimage")
-            .args([
-                "--device",
-                &job.device_id,
-                "--resolution",
-                &dpi.to_string(),
-                "--mode",
-                mode,
-                "--format=png",
-            ])
-            .arg(format!("--output-file={}", png.display()))
+        let mut cmd = Command::new("scanimage");
+        cmd.args([
+            "--device",
+            &job.device_id,
+            "--resolution",
+            &dpi.to_string(),
+            "--mode",
+            mode,
+            "--format=png",
+        ]);
+        if let Some((w, h)) = area {
+            cmd.args(["-x", &w.to_string(), "-y", &h.to_string()]);
+        }
+        cmd.arg(format!("--output-file={}", png.display()));
+        let status = cmd
             .status()
             .map_err(|e| ScanError::Message(format!("scanimage spawn: {e}")))?;
         if !status.success() {
@@ -301,6 +312,17 @@ fn scan_to_pdf_sane(job: &ScanJob) -> Result<u32, ScanError> {
 
     let _ = std::fs::remove_dir_all(&tmp);
     Ok(page_count)
+}
+
+/// Map a paper-size name to scanimage `-x`/`-y` extents in millimeters.
+fn page_size_mm(name: &str) -> Option<(f32, f32)> {
+    match name.trim().to_lowercase().as_str() {
+        "a4" => Some((210.0, 297.0)),
+        "a5" => Some((148.0, 210.0)),
+        "letter" => Some((215.9, 279.4)),
+        "legal" => Some((215.9, 355.6)),
+        _ => None, // auto / unknown → let the device default
+    }
 }
 
 fn tempfile_dir() -> Result<PathBuf, ScanError> {
