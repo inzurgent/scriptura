@@ -579,7 +579,7 @@ html[data-theme="dark"] .text-box-frame {
   margin-top: 0.15rem;
 }
 
-.modal-actions .btn-secondary {
+button.btn-secondary {
   border-color: var(--line);
   background: var(--control-bg);
   color: var(--ink);
