@@ -1,11 +1,12 @@
 //! Scanner API — SANE via `scanimage` on Linux; WIA stub on Windows.
 //!
+//! Flatpak: prefer **host** SANE (`flatpak-spawn --host scanimage`) so Bazzite
+//! vendor backends work. Bundled in-sandbox SANE often only exposes `test:`.
 //! Offline path without hardware: images→PDF (`pdf::images_to_pdf`).
-//! Flatpak needs `--device=dri` / scanner access (see packaging/flatpak).
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,14 +60,44 @@ pub enum ScanError {
     Message(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScanimagePath {
+    /// `flatpak-spawn --host scanimage …` (host SANE / vendor backends)
+    Host,
+    /// In-sandbox or native `scanimage`
+    Local,
+}
+
 pub fn backend_info() -> ScanBackendInfo {
     #[cfg(target_os = "linux")]
     {
+        let path = resolve_scanimage_path();
+        let (backend, scanimage, notes) = match path {
+            Some(ScanimagePath::Host) => (
+                "sane-host".into(),
+                Some("flatpak-spawn --host scanimage".into()),
+                "Flatpak: using host scanimage via flatpak-spawn so vendor/USB/LAN backends work. Needs --talk-name=org.freedesktop.Flatpak.".into(),
+            ),
+            Some(ScanimagePath::Local) => (
+                "sane".into(),
+                Some("scanimage".into()),
+                if in_flatpak() {
+                    "Flatpak: host scanimage unavailable — using bundled SANE (often only test: devices). Install sane-backends on the host and grant Flatpak talk-name org.freedesktop.Flatpak.".into()
+                } else {
+                    "Uses local scanimage(1). No hardware → SANE test backend or images→PDF.".into()
+                },
+            ),
+            None => (
+                "sane-missing".into(),
+                None,
+                "scanimage not found. On Flatpak: need host sane-utils + flatpak-spawn; otherwise install sane-utils.".into(),
+            ),
+        };
         ScanBackendInfo {
             platform: "linux".into(),
-            backend: "sane".into(),
-            scanimage: which_scanimage(),
-            notes: "Uses scanimage(1). Flatpak needs scanner device permissions. No hardware → SANE test backend or images→PDF.".into(),
+            backend,
+            scanimage,
+            notes,
         }
     }
     #[cfg(target_os = "windows")]
@@ -89,13 +120,137 @@ pub fn backend_info() -> ScanBackendInfo {
     }
 }
 
-fn which_scanimage() -> Option<String> {
+fn in_flatpak() -> bool {
+    Path::new("/.flatpak-info").exists() || std::env::var_os("FLATPAK_ID").is_some()
+}
+
+fn host_scanimage_works() -> bool {
+    Command::new("flatpak-spawn")
+        .args(["--host", "scanimage", "--version"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn local_scanimage_works() -> bool {
     Command::new("scanimage")
         .arg("--version")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|_| "scanimage".into())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_scanimage_path() -> Option<ScanimagePath> {
+    if in_flatpak() && host_scanimage_works() {
+        return Some(ScanimagePath::Host);
+    }
+    if local_scanimage_works() {
+        return Some(ScanimagePath::Local);
+    }
+    // Outside Flatpak nothing else to try; inside Flatpak host failed → no local either
+    None
+}
+
+fn which_scanimage() -> Option<String> {
+    resolve_scanimage_path().map(|p| match p {
+        ScanimagePath::Host => "flatpak-spawn --host scanimage".into(),
+        ScanimagePath::Local => "scanimage".into(),
+    })
+}
+
+/// Run scanimage with either host or local invoker.
+fn scanimage_output(path: ScanimagePath, args: &[&str]) -> Result<Output, ScanError> {
+    let mut cmd = match path {
+        ScanimagePath::Host => {
+            let mut c = Command::new("flatpak-spawn");
+            c.arg("--host").arg("scanimage");
+            c
+        }
+        ScanimagePath::Local => Command::new("scanimage"),
+    };
+    cmd.args(args);
+    cmd.output()
+        .map_err(|e| ScanError::Message(format!("scanimage failed to start: {e}")))
+}
+
+fn scanimage_status(path: ScanimagePath, args: &[&str]) -> Result<std::process::ExitStatus, ScanError> {
+    let mut cmd = match path {
+        ScanimagePath::Host => {
+            let mut c = Command::new("flatpak-spawn");
+            c.arg("--host").arg("scanimage");
+            c
+        }
+        ScanimagePath::Local => Command::new("scanimage"),
+    };
+    cmd.args(args);
+    cmd.status()
+        .map_err(|e| ScanError::Message(format!("scanimage spawn: {e}")))
+}
+
+fn is_test_device(id: &str) -> bool {
+    id.trim().starts_with("test:")
+}
+
+fn is_v4l_device(id: &str) -> bool {
+    let id = id.trim();
+    id.starts_with("v4l:") || id.starts_with("v4l2:")
+}
+
+/// Prefer document scanners (airscan/escl/usb/…). Hide `test:` and demote/hide
+/// `v4l` webcams when a real scanner exists.
+fn finalize_devices(mut devices: Vec<ScanDevice>, backend_tag: &str) -> Vec<ScanDevice> {
+    let has_doc_scanner = devices
+        .iter()
+        .any(|d| !is_test_device(&d.id) && !is_v4l_device(&d.id));
+
+    if has_doc_scanner {
+        // Drop SANE fakes and webcam/v4l when a real scanner (e.g. airscan Epson) exists.
+        devices.retain(|d| !is_test_device(&d.id) && !is_v4l_device(&d.id));
+        for d in &mut devices {
+            d.backend = backend_tag.into();
+        }
+        // Prefer network/eSCL/airscan devices first in the list.
+        devices.sort_by_key(|d| {
+            let id = d.id.to_lowercase();
+            let rank = if id.starts_with("airscan:") || id.starts_with("escl:") {
+                0
+            } else if id.contains("usb") || id.starts_with("epson") || id.starts_with("hp") {
+                1
+            } else {
+                2
+            };
+            (rank, d.label.to_lowercase())
+        });
+    } else {
+        // No document scanner — keep what we have but label fakes/webcams clearly.
+        for d in &mut devices {
+            if is_test_device(&d.id) {
+                let base = d.label.trim();
+                d.label = if base.is_empty() || base == d.id {
+                    format!("SANE test (not a real scanner) — {}", d.id)
+                } else {
+                    format!("SANE test (not a real scanner) — {base}")
+                };
+                d.backend = "sane-test".into();
+            } else if is_v4l_device(&d.id) {
+                let base = d.label.trim();
+                d.label = if base.is_empty() || base == d.id {
+                    format!("Webcam / V4L (not a document scanner) — {}", d.id)
+                } else {
+                    format!("Webcam / V4L (not a document scanner) — {base}")
+                };
+                d.backend = "sane-v4l".into();
+            } else {
+                d.backend = backend_tag.into();
+            }
+        }
+    }
+    devices
 }
 
 pub fn list_devices() -> Result<Vec<ScanDevice>, ScanError> {
@@ -116,20 +271,21 @@ pub fn list_devices() -> Result<Vec<ScanDevice>, ScanError> {
 
 #[cfg(target_os = "linux")]
 fn list_devices_sane() -> Result<Vec<ScanDevice>, ScanError> {
-    if which_scanimage().is_none() {
-        return Err(ScanError::Message(
-            "scanimage not found — install sane-utils / Flatpak SANE runtime".into(),
-        ));
-    }
+    let path = resolve_scanimage_path().ok_or_else(|| {
+        ScanError::Message(
+            "scanimage not found — install sane-utils on the host (Flatpak uses host SANE via flatpak-spawn)".into(),
+        )
+    })?;
+    let backend_tag = match path {
+        ScanimagePath::Host => "sane-host",
+        ScanimagePath::Local => "sane",
+    };
+
     // Prefer machine-readable device names
-    let out = Command::new("scanimage")
-        .args(["-f", "%d|%v %m%n"])
-        .output()
-        .map_err(|e| ScanError::Message(format!("scanimage failed to start: {e}")))?;
+    let out = scanimage_output(path, &["-f", "%d|%v %m%n"])?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        // Fall back to -L parse
-        return list_devices_sane_l(&err);
+        return list_devices_sane_l(path, backend_tag, &err);
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let mut devices = Vec::new();
@@ -145,21 +301,23 @@ fn list_devices_sane() -> Result<Vec<ScanDevice>, ScanError> {
         devices.push(ScanDevice {
             id: id.clone(),
             label: if label.is_empty() { id.clone() } else { label },
-            backend: "sane".into(),
+            backend: backend_tag.into(),
         });
     }
     if devices.is_empty() {
-        list_devices_sane_l("no devices from scanimage -f")
+        list_devices_sane_l(path, backend_tag, "no devices from scanimage -f")
     } else {
-        Ok(devices)
+        Ok(finalize_devices(devices, backend_tag))
     }
 }
 
 #[cfg(target_os = "linux")]
-fn list_devices_sane_l(_hint: &str) -> Result<Vec<ScanDevice>, ScanError> {
-    let out = Command::new("scanimage")
-        .arg("-L")
-        .output()
+fn list_devices_sane_l(
+    path: ScanimagePath,
+    backend_tag: &str,
+    _hint: &str,
+) -> Result<Vec<ScanDevice>, ScanError> {
+    let out = scanimage_output(path, &["-L"])
         .map_err(|e| ScanError::Message(format!("scanimage -L failed: {e}")))?;
     let text = format!(
         "{}\n{}",
@@ -183,12 +341,12 @@ fn list_devices_sane_l(_hint: &str) -> Result<Vec<ScanDevice>, ScanError> {
                     } else {
                         label
                     },
-                    backend: "sane".into(),
+                    backend: backend_tag.into(),
                 });
             }
         }
     }
-    Ok(devices)
+    Ok(finalize_devices(devices, backend_tag))
 }
 
 pub fn scan_to_pdf(job: &ScanJob) -> Result<u32, ScanError> {
@@ -212,9 +370,7 @@ pub fn scan_to_pdf(job: &ScanJob) -> Result<u32, ScanError> {
 
 #[cfg(target_os = "linux")]
 fn scan_to_pdf_sane(job: &ScanJob) -> Result<u32, ScanError> {
-    if which_scanimage().is_none() {
-        return Err(ScanError::Message("scanimage not found".into()));
-    }
+    let path = resolve_scanimage_path().ok_or_else(|| ScanError::Message("scanimage not found".into()))?;
     if job.device_id.trim().is_empty() {
         return Err(ScanError::Message("device_id required".into()));
     }
@@ -231,34 +387,46 @@ fn scan_to_pdf_sane(job: &ScanJob) -> Result<u32, ScanError> {
     };
     let area = page_size_mm(&job.settings.page_size);
 
-    let tmp = tempfile_dir()?;
+    // Host scanimage must write to a host-visible path (sandbox /tmp is private).
+    let tmp = tempfile_dir(path == ScanimagePath::Host)?;
     let mut images: Vec<String> = Vec::new();
+    let dpi_s = dpi.to_string();
     for i in 0..pages {
         let png = tmp.join(format!("scan-{i}.png"));
-        let mut cmd = Command::new("scanimage");
-        cmd.args([
+        let out_arg = format!("--output-file={}", png.display());
+        let mut args: Vec<&str> = vec![
             "--device",
-            &job.device_id,
+            job.device_id.as_str(),
             "--resolution",
-            &dpi.to_string(),
+            dpi_s.as_str(),
             "--mode",
             mode,
             "--format=png",
-        ]);
+        ];
+        let xw;
+        let yh;
         if let Some((w, h)) = area {
-            cmd.args(["-x", &w.to_string(), "-y", &h.to_string()]);
+            xw = w.to_string();
+            yh = h.to_string();
+            args.push("-x");
+            args.push(xw.as_str());
+            args.push("-y");
+            args.push(yh.as_str());
         }
-        cmd.arg(format!("--output-file={}", png.display()));
-        let status = cmd
-            .status()
-            .map_err(|e| ScanError::Message(format!("scanimage spawn: {e}")))?;
+        args.push(out_arg.as_str());
+
+        let status = scanimage_status(path, &args)?;
         if !status.success() {
-            // test backend may not support all options — retry minimal
-            let status2 = Command::new("scanimage")
-                .args(["--device", &job.device_id, "--format=png"])
-                .arg(format!("--output-file={}", png.display()))
-                .status()
-                .map_err(|e| ScanError::Message(format!("scanimage retry: {e}")))?;
+            // test backend / picky drivers may not support all options — retry minimal
+            let status2 = scanimage_status(
+                path,
+                &[
+                    "--device",
+                    job.device_id.as_str(),
+                    "--format=png",
+                    out_arg.as_str(),
+                ],
+            )?;
             if !status2.success() || !png.exists() {
                 return Err(ScanError::Message(format!(
                     "scanimage failed for device {} (page {})",
@@ -325,14 +493,25 @@ fn page_size_mm(name: &str) -> Option<(f32, f32)> {
     }
 }
 
-fn tempfile_dir() -> Result<PathBuf, ScanError> {
-    let dir = std::env::temp_dir().join(format!(
-        "scriptura-scan-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    ));
+fn tempfile_dir(host_visible: bool) -> Result<PathBuf, ScanError> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let base = if host_visible {
+        // Host scanimage cannot write into the sandbox private /tmp.
+        // HOME is host-visible with Flatpak --filesystem=host.
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or_else(|| {
+                ScanError::Message("HOME unset — cannot create host-visible scan temp dir".into())
+            })?;
+        home.join(".cache").join("scriptura").join("scan")
+    } else {
+        std::env::temp_dir()
+    };
+    let dir = base.join(format!("scriptura-scan-{stamp}"));
     std::fs::create_dir_all(&dir).map_err(|e| ScanError::Message(e.to_string()))?;
     Ok(dir)
 }

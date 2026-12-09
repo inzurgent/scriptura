@@ -7,12 +7,12 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 - Scriptura (Tauri 2 + MuPDF) via wrapper → `scriptura-bin` (production `asset://` / `tauri://` embed; `custom-protocol`)
 - Tesseract 5.5 + **eng** / **deu** tessdata_fast (+ PDF config)
-- SANE backends + **scanimage** (USB scanners via `--device=all`)
+- SANE backends + **scanimage** (fallback); **prefer host SANE** via `flatpak-spawn --host scanimage`
 - Display: Wayland + X11 + session-bus; WebKit DMABUF/NVIDIA quirks for Bazzite
 
 ## Download (Bazzite)
 
-**Current:** [`flatpak-bazzite-18`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-18)
+**Current:** [`flatpak-bazzite-19`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-19)
 
 ### Required reinstall (finish-args do not update in place)
 
@@ -20,7 +20,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-18/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-19/org.scriptura.Scriptura.flatpak
 
 # REQUIRED — clear overrides + remove old build so new finish-args apply
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
@@ -35,9 +35,28 @@ Confirm the new build:
 ```bash
 flatpak info --show-permissions org.scriptura.Scriptura
 # expect: filesystems include host + !/run/media
+# expect: talk names include org.freedesktop.Flatpak (host scanimage)
 # expect: GIO_USE_VFS=local, GIO_USE_VOLUME_MONITOR=unix, GTK_USE_PORTAL=1
 # expect: NO org.gtk.vfs.*
 flatpak run --command=env org.scriptura.Scriptura | grep -E 'GIO_USE_|GTK_USE_PORTAL'
+```
+
+### Scanners (host SANE)
+
+bazzite-19+ lists/scans with **host** `scanimage` so Bazzite vendor backends appear (bundled Flatpak SANE often only has `test:0` / `test:1`).
+
+Verify on the host (outside Flatpak):
+
+```bash
+scanimage -L
+# then from inside the app sandbox:
+flatpak run --command=flatpak-spawn org.scriptura.Scriptura --host scanimage -L
+```
+
+If the dialog still only shows fakes or is empty after reinstall, one-time override (normally already in the bundle):
+
+```bash
+flatpak override --user --talk-name=org.freedesktop.Flatpak org.scriptura.Scriptura
 ```
 
 On launch, stderr should show:
@@ -50,7 +69,8 @@ On launch, stderr should show:
 **bazzite-15:** FreeText fill is white (not solid black); black border + black text via DA; PDF page centered in the viewport on resize/fullscreen.  
 **bazzite-16:** committed FreeText is plain text only (border width 0, no `/C` fill); UI guide box only while drawing/editing.  
 **bazzite-17:** document zoom — Ctrl+wheel, toolbar +/− / Fit width / Fit page / 100%, Ctrl+=/−/0.  
-**bazzite-18:** Scan to PDF opens a scanner picker dialog (SANE list, last device, color/DPI/page size); empty list + Refresh; Flatpak `--device=all` for scanners.
+**bazzite-18:** Scan to PDF opens a scanner picker dialog (SANE list, last device, color/DPI/page size); empty list + Refresh; Flatpak `--device=all` for scanners.  
+**bazzite-19:** Prefer host `scanimage` via `flatpak-spawn` (`--talk-name=org.freedesktop.Flatpak`); hide `test:` when real devices exist; label test-only clearly.
 
 ## Display / crash / warning history
 
@@ -88,7 +108,9 @@ Commit first — git source packages committed files only.
 | `GIO_USE_VFS=local` | No GVFS client |
 | `GIO_USE_VOLUME_MONITOR=unix` | Ignore udisks2/GVFS remote volumes (silences `/run/media` probes) |
 | FileChooser / Documents / OpenURI portals | Open/Save (no `org.gtk.vfs.*`) |
-| **device=all** | SANE USB / local scanners |
+| **`talk-name=org.freedesktop.Flatpak`** | `flatpak-spawn --host scanimage` (host SANE / vendor backends) |
+| **device=all** | Fallback in-sandbox SANE USB / local scanners |
+| network | LAN multifunction scanners |
 | WebKit / NVIDIA env vars | Avoid Error 71 (wrapper sets `GDK_BACKEND` from display) |
 
 ## Windows note

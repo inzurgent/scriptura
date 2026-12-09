@@ -1897,7 +1897,10 @@ function App() {
                 {t(locale, "scanListError")}: {scanListError}
               </p>
             ) : scanDevices.length === 0 ? (
-              <p className="modal-empty">{t(locale, "scanEmpty")}</p>
+              <>
+                <p className="modal-empty">{t(locale, "scanEmpty")}</p>
+                <p className="modal-hint">{t(locale, "scanHostHint")}</p>
+              </>
             ) : (
               <ul className="scan-device-list" role="listbox" aria-label={t(locale, "scanDevice")}>
                 {scanDevices.map((d) => (

@@ -48,9 +48,13 @@ finish-args:
   - --talk-name=org.freedesktop.portal.Documents
   - --talk-name=org.freedesktop.portal.FileChooser
   - --talk-name=org.freedesktop.portal.OpenURI
-  # USB / local scanners for in-sandbox SANE
+  # Host SANE via `flatpak-spawn --host scanimage` (vendor backends on Bazzite).
+  # Bundled SANE often only exposes test: — prefer host listing/scanning.
+  - --talk-name=org.freedesktop.Flatpak
+  # USB / local scanners if falling back to in-sandbox SANE; network already shared for LAN MFPs
   - --device=all
   - --env=TESSDATA_PREFIX=/app/share/tessdata
+  # In-sandbox SANE config (fallback only). Host path uses the system SANE config.
   - --env=SANE_CONFIG_DIR=/app/etc/sane.d
   # Portal file choosers + local GIO only (hide host removable volumes).
   - --env=GTK_USE_PORTAL=1
