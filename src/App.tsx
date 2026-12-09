@@ -614,7 +614,7 @@ function App() {
     if (!path) return;
     const suggested =
       saveTarget ||
-      (path.endsWith(".pdf") ? path : `${WORK}/document.pdf`);
+      (path.endsWith(".pdf") ? path : `${workRoot || "document"}/document.pdf`);
     const dest = await saveAsDialog(suggested);
     if (!dest) return;
     await withWork("save-as", async () => {
