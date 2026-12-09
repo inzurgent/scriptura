@@ -341,6 +341,7 @@ function App() {
         workRoot = dir;
       })
       .catch(() => undefined);
+    invoke<number>("cleanup_work_scan_leftovers").catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -1478,7 +1479,11 @@ function App() {
   async function runScanBatch(opts: {
     appendTo: string | null;
     pageCount: number;
-    clearSaveTarget?: boolean;
+    /**
+     * One-PDF mode: reuse this path so Continue appends in place.
+     * Separate mode / first page: omit to allocate Documents/scan/scan-*.pdf.
+     */
+    sessionPath?: string | null;
   }): Promise<string | undefined> {
     if (scanInFlight) {
       setStatus(t(locale, "scanBusy"));
@@ -1486,9 +1491,14 @@ function App() {
     }
     await ensureWorkRoot();
     await ensureScanSaveRoot(uiPrefsRef.current.scanSaveDir);
+    // Drop old cumulative trail left in cache/work from earlier builds.
+    invoke<number>("cleanup_work_scan_leftovers").catch(() => undefined);
     setScanInFlight(true);
     try {
-      const outPath = scanFileOut();
+      const outPath =
+        opts.sessionPath && opts.sessionPath.trim()
+          ? opts.sessionPath.trim()
+          : scanFileOut();
       return await applyMutation(
         "scan",
         async (out) => {
@@ -1554,7 +1564,7 @@ function App() {
     setScanContinueOpen(false);
     const mode = uiPrefsRef.current.scanContinueMode;
     if (mode === "separatePdfs") {
-      // New single-page PDF (do not append). Confirm before replacing the open doc.
+      // New single-page PDF only (not cumulative). Confirm before replacing open doc.
       if (!(await confirmDiscard())) {
         setScanContinueOpen(true);
         return;
@@ -1562,21 +1572,22 @@ function App() {
       const out = await runScanBatch({
         appendTo: null,
         pageCount: 1,
-        clearSaveTarget: true,
       });
       if (!out) return;
       scanDocPathRef.current = out;
       setScanContinueOpen(true);
       return;
     }
-    const appendTo = scanDocPathRef.current || pathRef.current;
-    if (!appendTo) {
+    // One PDF: append in place to the same Documents/scan file.
+    const session = scanDocPathRef.current || pathRef.current;
+    if (!session) {
       setStatus(t(locale, "scanEmpty"));
       return;
     }
     const out = await runScanBatch({
-      appendTo,
+      appendTo: session,
       pageCount: 1,
+      sessionPath: session,
     });
     if (!out) return;
     scanDocPathRef.current = out;
@@ -1953,6 +1964,20 @@ function App() {
                 }
               >
                 {t(locale, "prefScanSaveDirReset")}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={busy}
+                onClick={() => {
+                  invoke<number>("cleanup_work_scan_leftovers")
+                    .then((n) =>
+                      setStatus(`${t(locale, "prefCleanupWorkScans")}: ${n}`),
+                    )
+                    .catch((e) => setStatus(String(e)));
+                }}
+              >
+                {t(locale, "prefCleanupWorkScans")}
               </button>
               <label className="field">
                 {t(locale, "fixtures")}

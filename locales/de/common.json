@@ -61,6 +61,7 @@
   "prefScanSaveDir": "Scan-Ordner",
   "prefScanSaveDirHint": "Standard: Documents/scan. Leer lassen für diesen Standard. Dateinamen bleiben scan-….pdf.",
   "prefScanSaveDirReset": "Documents/scan verwenden",
+  "prefCleanupWorkScans": "Alte work/scan-*.pdf löschen",
   "language": "Sprache",
   "theme": "Design",
   "themeLight": "Hell",

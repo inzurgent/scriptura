@@ -311,6 +311,11 @@ fn ensure_writable_dir(path: String) -> Result<String, String> {
     scan::ensure_writable_dir(&path).map_err(err_str)
 }
 
+#[tauri::command]
+fn cleanup_work_scan_leftovers() -> Result<u32, String> {
+    scan::cleanup_work_scan_leftovers().map_err(err_str)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -321,6 +326,7 @@ pub fn run() {
             app_work_dir,
             documents_scan_dir,
             ensure_writable_dir,
+            cleanup_work_scan_leftovers,
             pdf_page_count,
             pdf_page_text,
             pdf_search_page,

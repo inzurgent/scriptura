@@ -749,11 +749,25 @@ fn scan_to_pdf_sane(job: &ScanJob) -> Result<u32, ScanError> {
     ensure_free_space(out_pdf, MIN_FREE_BYTES)?;
 
     let page_count = if let Some(append) = &job.append_to {
-        crate::pdf::merge_pdfs(
+        // In-place append (same path): merge to a temp then replace so we never
+        // leave a trail of cumulative PDFs.
+        let same_path = Path::new(append) == out_pdf
+            || std::fs::canonicalize(append).ok().as_ref() == out_pdf.canonicalize().ok().as_ref();
+        let merge_target = if same_path {
+            tmp.join("merged-append.pdf")
+        } else {
+            out_pdf.to_path_buf()
+        };
+        let merge_s = merge_target.display().to_string();
+        let n = crate::pdf::merge_pdfs(
             &[append.clone(), final_pdf.display().to_string()],
-            &job.output_pdf,
+            &merge_s,
         )
-        .map_err(|e| map_diskish(out_pdf, e))?
+        .map_err(|e| map_diskish(&merge_target, e))?;
+        if same_path {
+            std::fs::copy(&merge_target, out_pdf).map_err(|e| map_diskish(out_pdf, e))?;
+        }
+        n
     } else {
         std::fs::copy(&final_pdf, &job.output_pdf).map_err(|e| map_diskish(out_pdf, e))?;
         crate::pdf::page_count(&job.output_pdf).map_err(|e| map_diskish(out_pdf, e))?
@@ -975,6 +989,24 @@ fn ensure_writable_dir_path(dir: PathBuf) -> Result<PathBuf, ScanError> {
     }
     ensure_free_space(&dir, MIN_FREE_BYTES / 4)?;
     Ok(dir)
+}
+
+/// Remove leftover `scan-*.pdf` files from the cache work dir (old Continue trail).
+pub fn cleanup_work_scan_leftovers() -> Result<u32, ScanError> {
+    let work = app_work_dir()?;
+    let mut removed = 0u32;
+    if let Ok(rd) = std::fs::read_dir(&work) {
+        for ent in rd.flatten() {
+            let name = ent.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("scan-") && name.ends_with(".pdf") {
+                if std::fs::remove_file(ent.path()).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    Ok(removed)
 }
 
 /// Mutable work PDFs (edits / OCR scratch) — same volume as scan temps.
