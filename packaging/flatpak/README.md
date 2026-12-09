@@ -12,7 +12,9 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## Download (Bazzite)
 
-**Current:** [`flatpak-bazzite-23`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-23)
+**Current:** [`flatpak-bazzite-24`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-24)
+
+Also: Linux [AppImage `appimage-1`](https://github.com/inzurgent/scriptura/releases/tag/appimage-1) · Windows [`windows-4`](https://github.com/inzurgent/scriptura/releases/tag/windows-4)
 
 ### Required reinstall (finish-args do not update in place)
 
@@ -20,7 +22,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-23/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-24/org.scriptura.Scriptura.flatpak
 
 # REQUIRED — clear overrides + remove old build so new finish-args apply
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
@@ -74,7 +76,8 @@ On launch, stderr should show:
 **bazzite-20:** After each scan, Continue/Done dialog appends more pages into the same PDF; OCR-after-scan runs once on Done.  
 **bazzite-21:** Host scanimage kill/timeout/cancel; all scan/MuPDF/work temps under `~/.cache/scriptura` on `/var/home` (never sandbox `/tmp` or composefs `/`); JPEG pages; ENOSPC names the path; Cancel during scan.  
 **bazzite-22:** Settings — default zoom on open, accent button color, Continue scan mode (one PDF vs separate), Autosave, scan save folder default `Documents/scan`; one-PDF Continue appends in place (no cumulative work/ trail).  
-**bazzite-23:** Settings language (EN/DE, persisted); denser PDF-editor chrome — regrouped toolbar (Find / Annotate / Text / Pages / Capture), tighter topbar, path in status bar; theme + accent unchanged.
+**bazzite-23:** Settings language (EN/DE, persisted); denser PDF-editor chrome — regrouped toolbar (Find / Annotate / Text / Pages / Capture), tighter topbar, path in status bar; theme + accent unchanged.  
+**bazzite-24:** Auto-clean leftover `work/scan-*.pdf` and scan job dirs on startup, scan Done, and quit (keeps open Autosave-off PDF); no manual cleanup button.
 
 ## Display / crash / warning history
 
