@@ -219,9 +219,15 @@ function App() {
     () => loadScanPrefs().pageSize ?? "auto",
   );
   const [scanDialogOpen, setScanDialogOpen] = useState(false);
+  const [scanContinueOpen, setScanContinueOpen] = useState(false);
+  const [scanPendingOcr, setScanPendingOcr] = useState(false);
   const [scanListing, setScanListing] = useState(false);
   const [scanListError, setScanListError] = useState<string | null>(null);
   const [scanBackend, setScanBackend] = useState<ScanBackendInfo | null>(null);
+  const scanDocPathRef = useRef<string | null>(null);
+  const pathRef = useRef(path);
+  const finishScanSessionRef = useRef<() => Promise<void>>(async () => {});
+  pathRef.current = path;
   const [drawMode, setDrawMode] = useState(false);
   const [placeMode, setPlaceMode] = useState<"none" | "text" | "image">("none");
   const [insertText, setInsertText] = useState("");
@@ -286,13 +292,18 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!scanDialogOpen) return;
+    if (!scanDialogOpen && !scanContinueOpen) return;
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") setScanDialogOpen(false);
+      if (ev.key !== "Escape") return;
+      if (scanContinueOpen) {
+        finishScanSessionRef.current().catch((e) => setStatus(String(e)));
+        return;
+      }
+      setScanDialogOpen(false);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [scanDialogOpen]);
+  }, [scanDialogOpen, scanContinueOpen]);
 
   useEffect(() => {
     applyResolvedTheme(resolveTheme(themePref));
@@ -531,14 +542,16 @@ function App() {
     return selected ?? null;
   }
 
-  async function withWork(label: string, fn: () => Promise<void>) {
+  async function withWork(label: string, fn: () => Promise<void>): Promise<boolean> {
     setBusy(true);
     setStatus(`${t(locale, "working")} ${label}`);
     try {
       await fn();
       setStatus(`${t(locale, "done")}: ${label}`);
+      return true;
     } catch (e) {
       setStatus(String(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -549,16 +562,18 @@ function App() {
     write: (out: string) => Promise<void>,
     pageAfter?: number,
     opts?: { clearSaveTarget?: boolean },
-  ) {
-    if (!path && !opts?.clearSaveTarget) return;
+  ): Promise<string | undefined> {
+    if (!path && !opts?.clearSaveTarget) return undefined;
     const out = workOut(label);
-    await withWork(label, async () => {
+    const ok = await withWork(label, async () => {
       await write(out);
       setPath(out);
+      pathRef.current = out;
       if (opts?.clearSaveTarget) setSaveTarget(null);
       setDirty(true);
       await refresh(out, pageAfter ?? page);
     });
+    return ok ? out : undefined;
   }
 
   async function doSave() {
@@ -1355,6 +1370,77 @@ function App() {
     );
   }
 
+  async function runScanBatch(opts: {
+    appendTo: string | null;
+    pageCount: number;
+    clearSaveTarget?: boolean;
+  }): Promise<string | undefined> {
+    return applyMutation(
+      "scan",
+      async (out) => {
+        await invoke("scan_to_pdf", {
+          job: {
+            deviceId: scanDeviceId,
+            settings: {
+              dpi: scanDpi,
+              colorMode: scanColorMode,
+              // OCR runs once when the user chooses Done (not per page).
+              ocrAfter: false,
+              ocrLanguages: ocrLang,
+              pageSize: scanPageSize,
+            },
+            appendTo: opts.appendTo,
+            outputPdf: out,
+            pageCount: opts.pageCount,
+          },
+        });
+      },
+      // Show the last page of the (possibly appended) document.
+      9999,
+      opts.clearSaveTarget ? { clearSaveTarget: true } : undefined,
+    );
+  }
+
+  async function finishScanSession() {
+    setScanContinueOpen(false);
+    const wantOcr = scanPendingOcr;
+    setScanPendingOcr(false);
+    const doc = scanDocPathRef.current || pathRef.current;
+    if (!wantOcr || !doc) return;
+    await applyMutation(
+      "ocr",
+      async (out) => {
+        await invoke("ocr_ensure_packs");
+        await invoke("ocr_make_searchable", {
+          req: {
+            inputPdf: doc,
+            outputPdf: out,
+            languages: ocrLang,
+            dpi: scanDpi || 200,
+          },
+        });
+      },
+      0,
+    );
+  }
+  finishScanSessionRef.current = finishScanSession;
+
+  async function continueScanSession() {
+    setScanContinueOpen(false);
+    const appendTo = scanDocPathRef.current || pathRef.current;
+    if (!appendTo) {
+      setStatus(t(locale, "scanEmpty"));
+      return;
+    }
+    const out = await runScanBatch({
+      appendTo,
+      pageCount: 1,
+    });
+    if (!out) return;
+    scanDocPathRef.current = out;
+    setScanContinueOpen(true);
+  }
+
   async function doHardwareScan() {
     if (scanBackend?.platform === "windows") {
       setStatus(t(locale, "scanUnavailableWindows"));
@@ -1374,28 +1460,15 @@ function App() {
       ocrAfter: scanOcrAfter,
     });
     setScanDialogOpen(false);
-    await applyMutation(
-      "scan",
-      async (out) => {
-        await invoke("scan_to_pdf", {
-          job: {
-            deviceId: scanDeviceId,
-            settings: {
-              dpi: scanDpi,
-              colorMode: scanColorMode,
-              ocrAfter: scanOcrAfter,
-              ocrLanguages: ocrLang,
-              pageSize: scanPageSize,
-            },
-            appendTo: null,
-            outputPdf: out,
-            pageCount: scanPages,
-          },
-        });
-      },
-      0,
-      { clearSaveTarget: true },
-    );
+    setScanPendingOcr(scanOcrAfter);
+    const out = await runScanBatch({
+      appendTo: null,
+      pageCount: scanPages,
+      clearSaveTarget: true,
+    });
+    if (!out) return;
+    scanDocPathRef.current = out;
+    setScanContinueOpen(true);
   }
 
   async function doMerge() {
@@ -1868,6 +1941,51 @@ function App() {
           </button>
         </div>
       </div>
+
+      {scanContinueOpen ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              finishScanSession().catch((err) => setStatus(String(err)));
+            }
+          }}
+        >
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="scan-continue-title"
+          >
+            <h2 id="scan-continue-title" className="modal-title">
+              {t(locale, "scanContinueTitle")}
+            </h2>
+            <p className="modal-hint">{t(locale, "scanContinueHint")}</p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={busy}
+                onClick={() =>
+                  finishScanSession().catch((err) => setStatus(String(err)))
+                }
+              >
+                {t(locale, "scanDone")}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  continueScanSession().catch((err) => setStatus(String(err)))
+                }
+              >
+                {t(locale, "scanContinue")}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {scanDialogOpen ? (
         <div
