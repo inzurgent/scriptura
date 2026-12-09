@@ -1617,7 +1617,6 @@ function App() {
     const out = await runScanBatch({
       appendTo: null,
       pageCount: scanPages,
-      clearSaveTarget: true,
     });
     if (!out) return;
     scanDocPathRef.current = out;
