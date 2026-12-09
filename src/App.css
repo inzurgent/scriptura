@@ -160,7 +160,9 @@ body {
   right: 0;
   top: calc(100% + 0.35rem);
   z-index: 40;
-  width: min(18rem, 92vw);
+  width: min(22rem, 94vw);
+  max-height: min(80vh, 36rem);
+  overflow: auto;
   padding: 0.75rem;
   display: grid;
   gap: 0.55rem;
@@ -168,6 +170,26 @@ body {
   border: 1px solid var(--line);
   border-radius: 0.35rem;
   box-shadow: 0 12px 28px var(--shadow);
+}
+
+.settings-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.accent-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.accent-row input[type="color"] {
+  width: 2.5rem;
+  height: 1.85rem;
+  padding: 0.1rem;
+  cursor: pointer;
 }
 
 .license {

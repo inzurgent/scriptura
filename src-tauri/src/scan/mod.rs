@@ -942,7 +942,42 @@ pub fn scan_cache_root() -> Result<PathBuf, ScanError> {
     Ok(user_home_dir()?.join(".cache").join("scriptura").join("scan"))
 }
 
-/// Mutable work PDFs (scan appends, edits) — same volume as scan temps.
+/// Default folder for scanned (and similar new) PDFs: XDG Documents/`scan`.
+/// Creates the directory when missing. Lives on `/var/home`, not composefs `/`.
+pub fn documents_scan_dir() -> Result<PathBuf, ScanError> {
+    let docs = if let Some(xdg) = std::env::var_os("XDG_DOCUMENTS_DIR").filter(|p| !p.is_empty()) {
+        PathBuf::from(xdg)
+    } else if let Some(d) = dirs::document_dir() {
+        d
+    } else {
+        user_home_dir()?.join("Documents")
+    };
+    ensure_writable_dir_path(docs.join("scan"))
+}
+
+/// Create (if needed) and return a canonical writable directory on the user volume.
+pub fn ensure_writable_dir(path: &str) -> Result<PathBuf, ScanError> {
+    let p = PathBuf::from(path.trim());
+    if p.as_os_str().is_empty() {
+        return Err(ScanError::Message("empty directory path".into()));
+    }
+    ensure_writable_dir_path(p)
+}
+
+fn ensure_writable_dir_path(dir: PathBuf) -> Result<PathBuf, ScanError> {
+    std::fs::create_dir_all(&dir).map_err(|e| map_diskish(&dir, e))?;
+    let dir = dir.canonicalize().unwrap_or(dir);
+    let s = dir.to_string_lossy();
+    if s == "/" || s == "/tmp" || s.starts_with("/tmp/") {
+        return Err(ScanError::Message(format!(
+            "refusing save directory under {s} — use a path on /var/home (e.g. Documents/scan)"
+        )));
+    }
+    ensure_free_space(&dir, MIN_FREE_BYTES / 4)?;
+    Ok(dir)
+}
+
+/// Mutable work PDFs (edits / OCR scratch) — same volume as scan temps.
 pub fn app_work_dir() -> Result<PathBuf, ScanError> {
     let dir = if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|p| !p.is_empty()) {
         let p = PathBuf::from(xdg);

@@ -11,6 +11,15 @@ import {
   saveThemePreference,
   type ThemePreference,
 } from "./theme";
+import {
+  applyAccentColor,
+  loadUiPrefs,
+  normalizeAccentInput,
+  saveUiPrefs,
+  type DefaultZoomMode,
+  type ScanContinueMode,
+  type UiPrefs,
+} from "./prefs";
 import "./App.css";
 
 type AppInfo = {
@@ -180,6 +189,8 @@ const OCR_LANG_OPTIONS = [
 
 let workSeq = 0;
 let workRoot = WORK_FALLBACK;
+/** Default Documents/scan (or prefs override); used for scan PDF filenames. */
+let scanSaveRoot = "";
 function workOut(label: string): string {
   workSeq += 1;
   const root = workRoot || WORK_FALLBACK;
@@ -189,14 +200,38 @@ function workOut(label: string): string {
   return `${root}/${label}-${Date.now()}-${workSeq}.pdf`;
 }
 
+/** Same filename theme as workOut("scan"), but under Documents/scan. */
+function scanFileOut(): string {
+  workSeq += 1;
+  const root = scanSaveRoot;
+  if (!root) {
+    throw new Error("Scan save directory not ready");
+  }
+  return `${root}/scan-${Date.now()}-${workSeq}.pdf`;
+}
+
 async function ensureWorkRoot(): Promise<void> {
   if (workRoot && !workRoot.startsWith("/tmp")) return;
   workRoot = await invoke<string>("app_work_dir");
 }
 
+async function ensureScanSaveRoot(override: string | null): Promise<string> {
+  if (override && override.trim()) {
+    scanSaveRoot = await invoke<string>("ensure_writable_dir", {
+      path: override.trim(),
+    });
+    return scanSaveRoot;
+  }
+  scanSaveRoot = await invoke<string>("documents_scan_dir");
+  return scanSaveRoot;
+}
+
 function App() {
   const [locale, setLocale] = useState<Locale>(detectLocale);
   const [themePref, setThemePref] = useState<ThemePreference>(loadThemePreference);
+  const [uiPrefs, setUiPrefs] = useState<UiPrefs>(loadUiPrefs);
+  const uiPrefsRef = useRef(uiPrefs);
+  uiPrefsRef.current = uiPrefs;
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [path, setPath] = useState("");
   /** Canonical path Save overwrites; null means Save must prompt (Save As). */
@@ -331,6 +366,11 @@ function App() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, [themePref]);
+
+  useEffect(() => {
+    saveUiPrefs(uiPrefs);
+    applyAccentColor(uiPrefs.accentColor);
+  }, [uiPrefs]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -484,6 +524,25 @@ function App() {
     });
   }
 
+  function applyDefaultZoom() {
+    const prefs = uiPrefsRef.current;
+    switch (prefs.defaultZoomMode) {
+      case "fitWidth":
+        zoomFitWidth();
+        break;
+      case "fitPage":
+        zoomFitPage();
+        break;
+      case "custom":
+        applyZoom(clampZoom(prefs.defaultZoomPercent / 100));
+        break;
+      case "100":
+      default:
+        applyZoom(1);
+        break;
+    }
+  }
+
   async function openPath(docPath: string) {
     if (!(await confirmDiscard())) return;
     setBusy(true);
@@ -494,6 +553,9 @@ function App() {
       setSaveTarget(docPath);
       setDirty(false);
       await refresh(docPath, 0);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => applyDefaultZoom());
+      });
       setStatus(`${t(locale, "done")}: ${docPath}`);
     } catch (e) {
       setStatus(String(e));
@@ -580,16 +642,31 @@ function App() {
     label: string,
     write: (out: string) => Promise<void>,
     pageAfter?: number,
-    opts?: { clearSaveTarget?: boolean },
+    opts?: {
+      clearSaveTarget?: boolean;
+      /** Explicit output path (e.g. Documents/scan/scan-….pdf). */
+      outPath?: string;
+      /** After write, bind Save to outPath (scanned files land in Documents/scan). */
+      bindSaveTarget?: boolean;
+    },
   ): Promise<string | undefined> {
-    if (!path && !opts?.clearSaveTarget) return undefined;
-    const out = workOut(label);
+    if (!path && !opts?.clearSaveTarget && !opts?.outPath && !opts?.bindSaveTarget) {
+      return undefined;
+    }
+    const out = opts?.outPath ?? workOut(label);
     const ok = await withWork(label, async () => {
       await write(out);
       setPath(out);
       pathRef.current = out;
-      if (opts?.clearSaveTarget) setSaveTarget(null);
-      setDirty(true);
+      if (opts?.bindSaveTarget) {
+        setSaveTarget(out);
+        setDirty(false);
+      } else if (opts?.clearSaveTarget) {
+        setSaveTarget(null);
+        setDirty(true);
+      } else {
+        setDirty(true);
+      }
       await refresh(out, pageAfter ?? page);
     });
     return ok ? out : undefined;
@@ -1408,8 +1485,10 @@ function App() {
       return undefined;
     }
     await ensureWorkRoot();
+    await ensureScanSaveRoot(uiPrefsRef.current.scanSaveDir);
     setScanInFlight(true);
     try {
+      const outPath = scanFileOut();
       return await applyMutation(
         "scan",
         async (out) => {
@@ -1432,7 +1511,10 @@ function App() {
         },
         // Show the last page of the (possibly appended) document.
         9999,
-        opts.clearSaveTarget ? { clearSaveTarget: true } : undefined,
+        {
+          outPath,
+          bindSaveTarget: true,
+        },
       );
     } finally {
       setScanInFlight(false);
@@ -1470,6 +1552,23 @@ function App() {
       return;
     }
     setScanContinueOpen(false);
+    const mode = uiPrefsRef.current.scanContinueMode;
+    if (mode === "separatePdfs") {
+      // New single-page PDF (do not append). Confirm before replacing the open doc.
+      if (!(await confirmDiscard())) {
+        setScanContinueOpen(true);
+        return;
+      }
+      const out = await runScanBatch({
+        appendTo: null,
+        pageCount: 1,
+        clearSaveTarget: true,
+      });
+      if (!out) return;
+      scanDocPathRef.current = out;
+      setScanContinueOpen(true);
+      return;
+    }
     const appendTo = scanDocPathRef.current || pathRef.current;
     if (!appendTo) {
       setStatus(t(locale, "scanEmpty"));
@@ -1750,6 +1849,112 @@ function App() {
                 </select>
               </label>
               <label className="field">
+                {t(locale, "prefDefaultZoom")}
+                <select
+                  value={uiPrefs.defaultZoomMode}
+                  onChange={(e) =>
+                    setUiPrefs((p) => ({
+                      ...p,
+                      defaultZoomMode: e.target.value as DefaultZoomMode,
+                    }))
+                  }
+                >
+                  <option value="fitWidth">{t(locale, "zoomFitWidth")}</option>
+                  <option value="fitPage">{t(locale, "zoomFitPage")}</option>
+                  <option value="100">{t(locale, "zoomReset")}</option>
+                  <option value="custom">{t(locale, "prefZoomCustom")}</option>
+                </select>
+              </label>
+              {uiPrefs.defaultZoomMode === "custom" ? (
+                <label className="field">
+                  {t(locale, "prefZoomPercent")}
+                  <input
+                    type="number"
+                    min={25}
+                    max={400}
+                    step={5}
+                    value={uiPrefs.defaultZoomPercent}
+                    onChange={(e) =>
+                      setUiPrefs((p) => ({
+                        ...p,
+                        defaultZoomPercent: Math.min(
+                          400,
+                          Math.max(25, Number(e.target.value) || 100),
+                        ),
+                      }))
+                    }
+                  />
+                </label>
+              ) : null}
+              <label className="field">
+                {t(locale, "prefAccent")}
+                <span className="accent-row">
+                  <input
+                    type="color"
+                    aria-label={t(locale, "prefAccent")}
+                    value={uiPrefs.accentColor ?? "#2c5f52"}
+                    onChange={(e) => {
+                      const hex = normalizeAccentInput(e.target.value);
+                      setUiPrefs((p) => ({ ...p, accentColor: hex }));
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() =>
+                      setUiPrefs((p) => ({ ...p, accentColor: null }))
+                    }
+                  >
+                    {t(locale, "prefAccentReset")}
+                  </button>
+                </span>
+              </label>
+              <label className="field">
+                {t(locale, "prefScanContinue")}
+                <select
+                  value={uiPrefs.scanContinueMode}
+                  onChange={(e) =>
+                    setUiPrefs((p) => ({
+                      ...p,
+                      scanContinueMode: e.target.value as ScanContinueMode,
+                    }))
+                  }
+                >
+                  <option value="onePdf">
+                    {t(locale, "prefScanContinueOne")}
+                  </option>
+                  <option value="separatePdfs">
+                    {t(locale, "prefScanContinueSeparate")}
+                  </option>
+                </select>
+              </label>
+              <p className="settings-hint">{t(locale, "prefScanContinueHint")}</p>
+              <label className="field">
+                {t(locale, "prefScanSaveDir")}
+                <input
+                  type="text"
+                  spellCheck={false}
+                  placeholder="Documents/scan"
+                  value={uiPrefs.scanSaveDir ?? ""}
+                  onChange={(e) =>
+                    setUiPrefs((p) => ({
+                      ...p,
+                      scanSaveDir: e.target.value.trim() ? e.target.value : null,
+                    }))
+                  }
+                />
+              </label>
+              <p className="settings-hint">{t(locale, "prefScanSaveDirHint")}</p>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() =>
+                  setUiPrefs((p) => ({ ...p, scanSaveDir: null }))
+                }
+              >
+                {t(locale, "prefScanSaveDirReset")}
+              </button>
+              <label className="field">
                 {t(locale, "fixtures")}
                 <select
                   defaultValue=""
@@ -2013,7 +2218,30 @@ function App() {
             <h2 id="scan-continue-title" className="modal-title">
               {t(locale, "scanContinueTitle")}
             </h2>
-            <p className="modal-hint">{t(locale, "scanContinueHint")}</p>
+            <p className="modal-hint">
+              {uiPrefs.scanContinueMode === "separatePdfs"
+                ? t(locale, "scanContinueHintSeparate")
+                : t(locale, "scanContinueHint")}
+            </p>
+            <label className="field">
+              {t(locale, "prefScanContinue")}
+              <select
+                value={uiPrefs.scanContinueMode}
+                onChange={(e) =>
+                  setUiPrefs((p) => ({
+                    ...p,
+                    scanContinueMode: e.target.value as ScanContinueMode,
+                  }))
+                }
+              >
+                <option value="onePdf">
+                  {t(locale, "prefScanContinueOne")}
+                </option>
+                <option value="separatePdfs">
+                  {t(locale, "prefScanContinueSeparate")}
+                </option>
+              </select>
+            </label>
             <div className="modal-actions">
               <button
                 type="button"

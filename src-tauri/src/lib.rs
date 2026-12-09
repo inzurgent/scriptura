@@ -299,6 +299,18 @@ fn app_work_dir() -> Result<String, String> {
         .map_err(err_str)
 }
 
+#[tauri::command]
+fn documents_scan_dir() -> Result<String, String> {
+    scan::documents_scan_dir()
+        .map(|p| p.display().to_string())
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn ensure_writable_dir(path: String) -> Result<String, String> {
+    scan::ensure_writable_dir(&path).map_err(err_str)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -307,6 +319,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             app_work_dir,
+            documents_scan_dir,
+            ensure_writable_dir,
             pdf_page_count,
             pdf_page_text,
             pdf_search_page,
