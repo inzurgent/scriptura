@@ -2,11 +2,18 @@
 //!
 //! Flatpak: prefer **host** SANE (`flatpak-spawn --host scanimage`) so Bazzite
 //! vendor backends work. Bundled in-sandbox SANE often only exposes `test:`.
-//! Offline path without hardware: images→PDF (`pdf::images_to_pdf`).
+//!
+//! Host airscan/eSCL can hang forever and wedge Plasma (Dolphin / logout).
+//! Every scanimage invoke uses a process group, hard timeouts, and cancel
+//! that SIGTERM→SIGKILL the group plus a host-side `pkill` for orphans.
 
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,17 +63,68 @@ pub struct ScanBackendInfo {
 pub enum ScanError {
     #[error("no scanner backend available on this platform/build (use images→PDF)")]
     Unavailable,
+    #[error("scan cancelled")]
+    Cancelled,
+    #[error("scanner busy — wait for the current scan to finish or cancel it")]
+    Busy,
+    #[error("scan timed out — host scanimage was killed to unblock the session")]
+    TimedOut,
+    #[error("{0}")]
+    DiskFull(String),
     #[error("{0}")]
     Message(String),
 }
 
+fn disk_full_at(path: &Path, free: Option<u64>, needed: Option<u64>) -> ScanError {
+    let free_s = free
+        .map(|b| format!("{:.0} MiB free", b as f64 / 1_048_576.0))
+        .unwrap_or_else(|| "free space unknown".into());
+    let need_s = needed
+        .map(|b| format!("{:.0} MiB needed", b as f64 / 1_048_576.0))
+        .unwrap_or_else(|| "more space needed".into());
+    ScanError::DiskFull(format!(
+        "No space left writing under {} ({free_s}; {need_s}). Scriptura must write under ~/.cache/scriptura on /var/home — not sandbox /tmp or composefs /. Empty ~/.cache/scriptura or free space on that volume, then retry.",
+        path.display()
+    ))
+}
+
+fn map_diskish(path: &Path, err: impl std::fmt::Display) -> ScanError {
+    let s = err.to_string();
+    if s.contains("No space left")
+        || s.contains("ENOSPC")
+        || s.contains("cannot fwrite")
+        || s.contains("Disk full")
+        || s.contains("No space left on device")
+    {
+        disk_full_at(path, free_bytes_for(path), None)
+    } else {
+        ScanError::Message(s)
+    }
+}
+
+/// Refuse to start a scan when free space is critically low (multi-page airscan
+/// PDFs + MuPDF temps can fill the disk and wedge Plasma).
+const MIN_FREE_BYTES: u64 = 400 * 1024 * 1024;
+const PER_PAGE_BUDGET_BYTES: u64 = 25 * 1024 * 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScanimagePath {
-    /// `flatpak-spawn --host scanimage …` (host SANE / vendor backends)
+    /// `flatpak-spawn --host … scanimage` (host SANE / vendor backends)
     Host,
     /// In-sandbox or native `scanimage`
     Local,
 }
+
+const LIST_TIMEOUT: Duration = Duration::from_secs(25);
+const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+const PAGE_TIMEOUT: Duration = Duration::from_secs(120);
+const KILL_GRACE: Duration = Duration::from_secs(2);
+
+/// Serialize all list/scan work so Continue cannot stack host scanimage processes.
+static SCAN_LOCK: Mutex<()> = Mutex::new(());
+static CANCEL_FLAG: AtomicBool = AtomicBool::new(false);
+static ACTIVE_PID: Mutex<Option<u32>> = Mutex::new(None);
+static ACTIVE_TMP: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub fn backend_info() -> ScanBackendInfo {
     #[cfg(target_os = "linux")]
@@ -76,15 +134,15 @@ pub fn backend_info() -> ScanBackendInfo {
             Some(ScanimagePath::Host) => (
                 "sane-host".into(),
                 Some("flatpak-spawn --host scanimage".into()),
-                "Flatpak: using host scanimage via flatpak-spawn so vendor/USB/LAN backends work. Needs --talk-name=org.freedesktop.Flatpak.".into(),
+                "Flatpak: host scanimage via flatpak-spawn (timeouts + cancel kill process group). Needs --talk-name=org.freedesktop.Flatpak.".into(),
             ),
             Some(ScanimagePath::Local) => (
                 "sane".into(),
                 Some("scanimage".into()),
                 if in_flatpak() {
-                    "Flatpak: host scanimage unavailable — using bundled SANE (often only test: devices). Install sane-backends on the host and grant Flatpak talk-name org.freedesktop.Flatpak.".into()
+                    "Flatpak: host scanimage unavailable — using bundled SANE (often only test: devices).".into()
                 } else {
-                    "Uses local scanimage(1). No hardware → SANE test backend or images→PDF.".into()
+                    "Uses local scanimage(1) with timeouts + cancel.".into()
                 },
             ),
             None => (
@@ -125,23 +183,25 @@ fn in_flatpak() -> bool {
 }
 
 fn host_scanimage_works() -> bool {
-    Command::new("flatpak-spawn")
-        .args(["--host", "scanimage", "--version"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    run_scanimage_raw(
+        ScanimagePath::Host,
+        &["--version"],
+        VERSION_TIMEOUT,
+        false,
+    )
+    .map(|o| o.status.success())
+    .unwrap_or(false)
 }
 
 fn local_scanimage_works() -> bool {
-    Command::new("scanimage")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    run_scanimage_raw(
+        ScanimagePath::Local,
+        &["--version"],
+        VERSION_TIMEOUT,
+        false,
+    )
+    .map(|o| o.status.success())
+    .unwrap_or(false)
 }
 
 #[cfg(target_os = "linux")]
@@ -152,37 +212,281 @@ fn resolve_scanimage_path() -> Option<ScanimagePath> {
     if local_scanimage_works() {
         return Some(ScanimagePath::Local);
     }
-    // Outside Flatpak nothing else to try; inside Flatpak host failed → no local either
     None
 }
 
-/// Run scanimage with either host or local invoker.
-fn scanimage_output(path: ScanimagePath, args: &[&str]) -> Result<Output, ScanError> {
-    let mut cmd = match path {
-        ScanimagePath::Host => {
-            let mut c = Command::new("flatpak-spawn");
-            c.arg("--host").arg("scanimage");
-            c
-        }
-        ScanimagePath::Local => Command::new("scanimage"),
-    };
-    cmd.args(args);
-    cmd.output()
-        .map_err(|e| ScanError::Message(format!("scanimage failed to start: {e}")))
+fn try_scan_lock() -> Result<MutexGuard<'static, ()>, ScanError> {
+    SCAN_LOCK.try_lock().map_err(|_| ScanError::Busy)
 }
 
-fn scanimage_status(path: ScanimagePath, args: &[&str]) -> Result<std::process::ExitStatus, ScanError> {
-    let mut cmd = match path {
+/// Abort any in-flight scanimage / flatpak-spawn and clean temp dirs.
+/// Safe to call from UI Cancel, Done, or app exit.
+pub fn cancel_all() {
+    CANCEL_FLAG.store(true, Ordering::SeqCst);
+    kill_active_scan_process();
+    // Belt-and-suspenders: wipe host orphans that outlived flatpak-spawn.
+    reap_host_scanimage_orphans();
+    cleanup_active_tmp();
+}
+
+fn clear_cancel() {
+    CANCEL_FLAG.store(false, Ordering::SeqCst);
+}
+
+fn cancelled() -> bool {
+    CANCEL_FLAG.load(Ordering::SeqCst)
+}
+
+fn set_active_pid(pid: Option<u32>) {
+    if let Ok(mut g) = ACTIVE_PID.lock() {
+        *g = pid;
+    }
+}
+
+fn set_active_tmp(path: Option<PathBuf>) {
+    if let Ok(mut g) = ACTIVE_TMP.lock() {
+        *g = path;
+    }
+}
+
+fn cleanup_active_tmp() {
+    if let Ok(mut g) = ACTIVE_TMP.lock() {
+        if let Some(dir) = g.take() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+fn kill_active_scan_process() {
+    let pid = ACTIVE_PID.lock().ok().and_then(|g| *g);
+    if let Some(pid) = pid {
+        kill_process_group(pid);
+        set_active_pid(None);
+    }
+}
+
+#[cfg(unix)]
+fn kill_process_group(pid: u32) {
+    // Negative PID = process group (we start children with setsid).
+    let pgid = pid as i32;
+    unsafe {
+        libc_kill(-pgid, 15); // SIGTERM
+    }
+    std::thread::sleep(KILL_GRACE);
+    unsafe {
+        libc_kill(-pgid, 9); // SIGKILL
+    }
+    // Also signal the leader pid directly in case setsid failed.
+    let _ = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status();
+    let _ = Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+}
+
+#[cfg(not(unix))]
+fn kill_process_group(_pid: u32) {}
+
+#[cfg(unix)]
+fn libc_kill(pid: i32, sig: i32) -> i32 {
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    unsafe { kill(pid, sig) }
+}
+
+/// Kill leftover host `scanimage` processes that mention our temp marker.
+fn reap_host_scanimage_orphans() {
+    #[cfg(target_os = "linux")]
+    {
+        if in_flatpak() {
+            let _ = Command::new("flatpak-spawn")
+                .args([
+                    "--host",
+                    "pkill",
+                    "-TERM",
+                    "-f",
+                    "scanimage.*scriptura-scan-",
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = Command::new("flatpak-spawn")
+                .args([
+                    "--host",
+                    "pkill",
+                    "-KILL",
+                    "-f",
+                    "scanimage.*scriptura-scan-",
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        } else {
+            let _ = Command::new("pkill")
+                .args(["-TERM", "-f", "scanimage.*scriptura-scan-"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = Command::new("pkill")
+                .args(["-KILL", "-f", "scanimage.*scriptura-scan-"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
+/// Build a Command that runs scanimage (host or local) in a new session.
+fn build_scanimage_cmd(path: ScanimagePath, args: &[&str]) -> Command {
+    match path {
+        ScanimagePath::Host => {
+            // Host session: setsid so we can kill the whole host-side group via
+            // flatpak-spawn death + pkill marker; argv stays identifiable.
+            let mut c = Command::new("flatpak-spawn");
+            c.arg("--host");
+            c.arg("setsid");
+            c.arg("--wait");
+            c.arg("scanimage");
+            c.args(args);
+            c
+        }
+        ScanimagePath::Local => {
+            let mut c = Command::new("setsid");
+            c.arg("--wait");
+            c.arg("scanimage");
+            c.args(args);
+            // If setsid is missing (unlikely), fall back below at spawn time.
+            c
+        }
+    }
+}
+
+fn build_scanimage_cmd_fallback(path: ScanimagePath, args: &[&str]) -> Command {
+    match path {
         ScanimagePath::Host => {
             let mut c = Command::new("flatpak-spawn");
             c.arg("--host").arg("scanimage");
+            c.args(args);
             c
         }
-        ScanimagePath::Local => Command::new("scanimage"),
+        ScanimagePath::Local => {
+            let mut c = Command::new("scanimage");
+            c.args(args);
+            c
+        }
+    }
+}
+
+fn run_scanimage_raw(
+    path: ScanimagePath,
+    args: &[&str],
+    timeout: Duration,
+    track: bool,
+) -> Result<Output, ScanError> {
+    if cancelled() {
+        return Err(ScanError::Cancelled);
+    }
+
+    let mut cmd = build_scanimage_cmd(path, args);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(_) => build_scanimage_cmd_fallback(path, args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| ScanError::Message(format!("scanimage failed to start: {e}")))?,
     };
-    cmd.args(args);
-    cmd.status()
-        .map_err(|e| ScanError::Message(format!("scanimage spawn: {e}")))
+
+    let pid = child.id();
+    if track {
+        set_active_pid(Some(pid));
+    }
+
+    let start = Instant::now();
+    let mut timed_out = false;
+    loop {
+        if cancelled() {
+            kill_process_group(pid);
+            if track {
+                set_active_pid(None);
+            }
+            let _ = child.wait();
+            return Err(ScanError::Cancelled);
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    timed_out = true;
+                    kill_process_group(pid);
+                    // Host orphans (airscan) often survive flatpak-spawn kill.
+                    reap_host_scanimage_orphans();
+                    let _ = child.wait();
+                    if track {
+                        set_active_pid(None);
+                    }
+                    return Err(ScanError::TimedOut);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => {
+                if track {
+                    set_active_pid(None);
+                }
+                return Err(ScanError::Message(format!("scanimage wait failed: {e}")));
+            }
+        }
+    }
+
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_end(&mut stdout);
+    }
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.read_to_end(&mut stderr);
+    }
+    let status = child
+        .wait()
+        .map_err(|e| ScanError::Message(format!("scanimage wait: {e}")))?;
+
+    if track {
+        set_active_pid(None);
+    }
+    if timed_out {
+        return Err(ScanError::TimedOut);
+    }
+    if cancelled() {
+        return Err(ScanError::Cancelled);
+    }
+
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn scanimage_output(
+    path: ScanimagePath,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Output, ScanError> {
+    run_scanimage_raw(path, args, timeout, true)
+}
+
+fn scanimage_status(
+    path: ScanimagePath,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<std::process::ExitStatus, ScanError> {
+    Ok(run_scanimage_raw(path, args, timeout, true)?.status)
 }
 
 fn is_test_device(id: &str) -> bool {
@@ -202,12 +506,10 @@ fn finalize_devices(mut devices: Vec<ScanDevice>, backend_tag: &str) -> Vec<Scan
         .any(|d| !is_test_device(&d.id) && !is_v4l_device(&d.id));
 
     if has_doc_scanner {
-        // Drop SANE fakes and webcam/v4l when a real scanner (e.g. airscan Epson) exists.
         devices.retain(|d| !is_test_device(&d.id) && !is_v4l_device(&d.id));
         for d in &mut devices {
             d.backend = backend_tag.into();
         }
-        // Prefer network/eSCL/airscan devices first in the list.
         devices.sort_by_key(|d| {
             let id = d.id.to_lowercase();
             let rank = if id.starts_with("airscan:") || id.starts_with("escl:") {
@@ -220,7 +522,6 @@ fn finalize_devices(mut devices: Vec<ScanDevice>, backend_tag: &str) -> Vec<Scan
             (rank, d.label.to_lowercase())
         });
     } else {
-        // No document scanner — keep what we have but label fakes/webcams clearly.
         for d in &mut devices {
             if is_test_device(&d.id) {
                 let base = d.label.trim();
@@ -249,11 +550,12 @@ fn finalize_devices(mut devices: Vec<ScanDevice>, backend_tag: &str) -> Vec<Scan
 pub fn list_devices() -> Result<Vec<ScanDevice>, ScanError> {
     #[cfg(target_os = "linux")]
     {
+        let _guard = try_scan_lock()?;
+        clear_cancel();
         list_devices_sane()
     }
     #[cfg(target_os = "windows")]
     {
-        // Soft empty list so the UI can show a clear “not available yet” dialog.
         Ok(Vec::new())
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -274,8 +576,7 @@ fn list_devices_sane() -> Result<Vec<ScanDevice>, ScanError> {
         ScanimagePath::Local => "sane",
     };
 
-    // Prefer machine-readable device names
-    let out = scanimage_output(path, &["-f", "%d|%v %m%n"])?;
+    let out = scanimage_output(path, &["-f", "%d|%v %m%n"], LIST_TIMEOUT)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return list_devices_sane_l(path, backend_tag, &err);
@@ -310,8 +611,7 @@ fn list_devices_sane_l(
     backend_tag: &str,
     _hint: &str,
 ) -> Result<Vec<ScanDevice>, ScanError> {
-    let out = scanimage_output(path, &["-L"])
-        .map_err(|e| ScanError::Message(format!("scanimage -L failed: {e}")))?;
+    let out = scanimage_output(path, &["-L"], LIST_TIMEOUT)?;
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),
@@ -319,7 +619,6 @@ fn list_devices_sane_l(
     );
     let mut devices = Vec::new();
     for line in text.lines() {
-        // device `test:0' is a Noname frontend-tester virtual device
         if let Some(rest) = line.trim().strip_prefix("device `") {
             if let Some((id, desc)) = rest.split_once("'") {
                 let label = desc
@@ -345,7 +644,15 @@ fn list_devices_sane_l(
 pub fn scan_to_pdf(job: &ScanJob) -> Result<u32, ScanError> {
     #[cfg(target_os = "linux")]
     {
-        scan_to_pdf_sane(job)
+        let _guard = try_scan_lock()?;
+        clear_cancel();
+        let result = scan_to_pdf_sane(job);
+        if result.is_err() {
+            kill_active_scan_process();
+            reap_host_scanimage_orphans();
+            cleanup_active_tmp();
+        }
+        result
     }
     #[cfg(target_os = "windows")]
     {
@@ -379,22 +686,120 @@ fn scan_to_pdf_sane(job: &ScanJob) -> Result<u32, ScanError> {
         _ => "Color",
     };
     let area = page_size_mm(&job.settings.page_size);
+    // Prefer JPEG for color/gray (much smaller PDF embeds); PNG for lineart.
+    let prefer_jpeg = mode != "Lineart";
 
-    // Host scanimage must write to a host-visible path (sandbox /tmp is private).
-    let tmp = tempfile_dir(path == ScanimagePath::Host)?;
+    let tmp = tempfile_dir()?;
+    ensure_free_space(
+        &tmp,
+        MIN_FREE_BYTES.saturating_add(PER_PAGE_BUDGET_BYTES.saturating_mul(pages as u64)),
+    )?;
+    set_active_tmp(Some(tmp.clone()));
     let mut images: Vec<String> = Vec::new();
     let dpi_s = dpi.to_string();
     for i in 0..pages {
-        let png = tmp.join(format!("scan-{i}.png"));
-        let out_arg = format!("--output-file={}", png.display());
+        if cancelled() {
+            let _ = std::fs::remove_dir_all(&tmp);
+            set_active_tmp(None);
+            return Err(ScanError::Cancelled);
+        }
+        ensure_free_space(&tmp, MIN_FREE_BYTES)?;
+
+        let (img_path, used_jpeg) =
+            acquire_page(path, job, mode, prefer_jpeg, &dpi_s, area, &tmp, i)?;
+        let _ = used_jpeg;
+        images.push(img_path.display().to_string());
+    }
+
+    ensure_free_space(&tmp, MIN_FREE_BYTES)?;
+    let scanned_pdf = tmp.join("scanned.pdf");
+    crate::pdf::images_to_pdf(&images, scanned_pdf.to_str().unwrap())
+        .map_err(|e| map_diskish(&scanned_pdf, e))?;
+    // Drop rasters as soon as the PDF exists — avoids huge piles across Continue.
+    for img in &images {
+        let _ = std::fs::remove_file(img);
+    }
+    images.clear();
+
+    let mut final_pdf = scanned_pdf.clone();
+    if job.settings.ocr_after {
+        ensure_free_space(&tmp, MIN_FREE_BYTES)?;
+        let ocr_pdf = tmp.join("scanned-ocr.pdf");
+        let langs = if job.settings.ocr_languages.is_empty() {
+            "eng".to_string()
+        } else {
+            job.settings.ocr_languages.clone()
+        };
+        crate::ocr::make_searchable(&crate::ocr::OcrRequest {
+            input_pdf: scanned_pdf.display().to_string(),
+            output_pdf: ocr_pdf.display().to_string(),
+            languages: langs,
+            dpi,
+        })
+        .map_err(|e| map_diskish(&ocr_pdf, e))?;
+        final_pdf = ocr_pdf;
+    }
+
+    let out_pdf = Path::new(&job.output_pdf);
+    if let Some(parent) = out_pdf.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| map_diskish(parent, e))?;
+        }
+    }
+    ensure_free_space(out_pdf, MIN_FREE_BYTES)?;
+
+    let page_count = if let Some(append) = &job.append_to {
+        crate::pdf::merge_pdfs(
+            &[append.clone(), final_pdf.display().to_string()],
+            &job.output_pdf,
+        )
+        .map_err(|e| map_diskish(out_pdf, e))?
+    } else {
+        std::fs::copy(&final_pdf, &job.output_pdf).map_err(|e| map_diskish(out_pdf, e))?;
+        crate::pdf::page_count(&job.output_pdf).map_err(|e| map_diskish(out_pdf, e))?
+    };
+
+    let _ = std::fs::remove_dir_all(&tmp);
+    set_active_tmp(None);
+    Ok(page_count)
+}
+
+#[cfg(target_os = "linux")]
+fn acquire_page(
+    path: ScanimagePath,
+    job: &ScanJob,
+    mode: &str,
+    prefer_jpeg: bool,
+    dpi_s: &str,
+    area: Option<(f32, f32)>,
+    tmp: &Path,
+    index: u32,
+) -> Result<(PathBuf, bool), ScanError> {
+    let attempts: &[(&str, &str)] = if prefer_jpeg {
+        &[("jpg", "--format=jpeg"), ("png", "--format=png")]
+    } else {
+        &[("png", "--format=png")]
+    };
+
+    let mut last_err = ScanError::Message(format!(
+        "scanimage failed for device {} (page {})",
+        job.device_id, index
+    ));
+
+    for (ext, format_flag) in attempts {
+        if cancelled() {
+            return Err(ScanError::Cancelled);
+        }
+        let img = tmp.join(format!("scan-{index}.{ext}"));
+        let out_arg = format!("--output-file={}", img.display());
         let mut args: Vec<&str> = vec![
             "--device",
             job.device_id.as_str(),
             "--resolution",
-            dpi_s.as_str(),
+            dpi_s,
             "--mode",
             mode,
-            "--format=png",
+            format_flag,
         ];
         let xw;
         let yh;
@@ -408,103 +813,186 @@ fn scan_to_pdf_sane(job: &ScanJob) -> Result<u32, ScanError> {
         }
         args.push(out_arg.as_str());
 
-        let status = scanimage_status(path, &args)?;
-        if !status.success() {
-            // test backend / picky drivers may not support all options — retry minimal
-            let status2 = scanimage_status(
-                path,
-                &[
-                    "--device",
-                    job.device_id.as_str(),
-                    "--format=png",
-                    out_arg.as_str(),
-                ],
-            )?;
-            if !status2.success() || !png.exists() {
-                return Err(ScanError::Message(format!(
-                    "scanimage failed for device {} (page {})",
-                    job.device_id, i
-                )));
+        match scanimage_status(path, &args, PAGE_TIMEOUT) {
+            Ok(status) if status.success() && img.exists() => {
+                return Ok((img, *ext == "jpg"));
             }
+            Err(ScanError::Cancelled) => return Err(ScanError::Cancelled),
+            Err(ScanError::TimedOut) => return Err(ScanError::TimedOut),
+            Ok(_) => {
+                last_err = ScanError::Message(format!(
+                    "scanimage failed for device {} (page {})",
+                    job.device_id, index
+                ));
+            }
+            Err(e) => last_err = e,
         }
-        images.push(png.display().to_string());
-    }
 
-    let scanned_pdf = tmp.join("scanned.pdf");
-    crate::pdf::images_to_pdf(&images, scanned_pdf.to_str().unwrap())
-        .map_err(|e| ScanError::Message(e.to_string()))?;
-
-    let mut final_pdf = scanned_pdf.clone();
-    if job.settings.ocr_after {
-        let ocr_pdf = tmp.join("scanned-ocr.pdf");
-        let langs = if job.settings.ocr_languages.is_empty() {
-            "eng".to_string()
-        } else {
-            job.settings.ocr_languages.clone()
-        };
-        crate::ocr::make_searchable(&crate::ocr::OcrRequest {
-            input_pdf: scanned_pdf.display().to_string(),
-            output_pdf: ocr_pdf.display().to_string(),
-            languages: langs,
-            dpi,
-        })
-        .map_err(|e| ScanError::Message(e.to_string()))?;
-        final_pdf = ocr_pdf;
-    }
-
-    if let Some(parent) = Path::new(&job.output_pdf).parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| ScanError::Message(e.to_string()))?;
+        if cancelled() {
+            return Err(ScanError::Cancelled);
         }
+
+        // Minimal retry (device quirks) with the same format.
+        match scanimage_status(
+            path,
+            &[
+                "--device",
+                job.device_id.as_str(),
+                format_flag,
+                out_arg.as_str(),
+            ],
+            PAGE_TIMEOUT,
+        ) {
+            Ok(status) if status.success() && img.exists() => {
+                return Ok((img, *ext == "jpg"));
+            }
+            Err(ScanError::Cancelled) => return Err(ScanError::Cancelled),
+            Err(ScanError::TimedOut) => return Err(ScanError::TimedOut),
+            Ok(_) => {
+                last_err = ScanError::Message(format!(
+                    "scanimage failed for device {} (page {})",
+                    job.device_id, index
+                ));
+            }
+            Err(e) => last_err = e,
+        }
+        let _ = std::fs::remove_file(&img);
     }
 
-    let page_count = if let Some(append) = &job.append_to {
-        crate::pdf::merge_pdfs(
-            &[append.clone(), final_pdf.display().to_string()],
-            &job.output_pdf,
-        )
-        .map_err(|e| ScanError::Message(e.to_string()))?
-    } else {
-        std::fs::copy(&final_pdf, &job.output_pdf)
-            .map_err(|e| ScanError::Message(e.to_string()))?;
-        crate::pdf::page_count(&job.output_pdf).map_err(|e| ScanError::Message(e.to_string()))?
-    };
-
-    let _ = std::fs::remove_dir_all(&tmp);
-    Ok(page_count)
+    Err(last_err)
 }
 
-/// Map a paper-size name to scanimage `-x`/`-y` extents in millimeters.
 fn page_size_mm(name: &str) -> Option<(f32, f32)> {
     match name.trim().to_lowercase().as_str() {
         "a4" => Some((210.0, 297.0)),
         "a5" => Some((148.0, 210.0)),
         "letter" => Some((215.9, 279.4)),
         "legal" => Some((215.9, 355.6)),
-        _ => None, // auto / unknown → let the device default
+        _ => None,
     }
 }
 
-fn tempfile_dir(host_visible: bool) -> Result<PathBuf, ScanError> {
+fn free_bytes_for(path: &Path) -> Option<u64> {
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        if !probe.pop() {
+            break;
+        }
+    }
+    if !probe.exists() {
+        probe = PathBuf::from("/");
+    }
+    let probe_s = probe.to_str()?;
+    let out = Command::new("df")
+        .args(["-Pk", probe_s])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().nth(1)?;
+    let avail_kb: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
+    Some(avail_kb.saturating_mul(1024))
+}
+
+fn ensure_free_space(path: &Path, needed: u64) -> Result<(), ScanError> {
+    match free_bytes_for(path) {
+        Some(free) if free < needed => Err(disk_full_at(path, Some(free), Some(needed))),
+        _ => Ok(()),
+    }
+}
+
+/// Resolve a home directory that lives on the real user volume (/var/home on
+/// Bazzite), never the immutable composefs root.
+fn user_home_dir() -> Result<PathBuf, ScanError> {
+    let raw = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| ScanError::Message("HOME unset — cannot place scan cache on /var/home".into()))?;
+    // Prefer canonical path so Flatpak `/home/…` resolves to `/var/home/…`.
+    let home = raw.canonicalize().unwrap_or(raw);
+    let s = home.to_string_lossy();
+    if s == "/" || s == "/tmp" || s.starts_with("/tmp/") {
+        return Err(ScanError::Message(format!(
+            "refusing scan cache under {s} — need a home path on /var/home"
+        )));
+    }
+    Ok(home)
+}
+
+/// Prefer XDG cache / home on `/var/home`. Never sandbox `/tmp` or composefs `/`.
+/// Host `scanimage` (--output-file) and MuPDF scratch must share this volume.
+pub fn scan_cache_root() -> Result<PathBuf, ScanError> {
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|p| !p.is_empty()) {
+        let p = PathBuf::from(xdg);
+        // Ignore XDG_CACHE_HOME if it points at /tmp (misconfigured sandbox).
+        let s = p.to_string_lossy();
+        if s != "/tmp" && !s.starts_with("/tmp/") && s != "/" {
+            let root = p
+                .canonicalize()
+                .unwrap_or(p)
+                .join("scriptura")
+                .join("scan");
+            return Ok(root);
+        }
+    }
+    Ok(user_home_dir()?.join(".cache").join("scriptura").join("scan"))
+}
+
+/// Mutable work PDFs (scan appends, edits) — same volume as scan temps.
+pub fn app_work_dir() -> Result<PathBuf, ScanError> {
+    let dir = if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|p| !p.is_empty()) {
+        let p = PathBuf::from(xdg);
+        let s = p.to_string_lossy();
+        if s != "/tmp" && !s.starts_with("/tmp/") && s != "/" {
+            p.join("scriptura").join("work")
+        } else {
+            user_home_dir()?.join(".cache").join("scriptura").join("work")
+        }
+    } else {
+        user_home_dir()?.join(".cache").join("scriptura").join("work")
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| map_diskish(&dir, e))?;
+    ensure_free_space(&dir, MIN_FREE_BYTES / 2)?;
+    Ok(dir)
+}
+
+fn redirect_process_tmpdir(cache_root: &Path) {
+    // MuPDF / libc scratch must stay on /var/home with the scan pages.
+    let tmp = cache_root.join("tmpdir");
+    let _ = std::fs::create_dir_all(&tmp);
+    if tmp.is_dir() {
+        std::env::set_var("TMPDIR", &tmp);
+        std::env::set_var("TMP", &tmp);
+        std::env::set_var("TEMP", &tmp);
+    }
+}
+
+fn tempfile_dir() -> Result<PathBuf, ScanError> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let base = if host_visible {
-        // Host scanimage cannot write into the sandbox private /tmp.
-        // HOME is host-visible with Flatpak --filesystem=host.
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|p| !p.as_os_str().is_empty())
-            .ok_or_else(|| {
-                ScanError::Message("HOME unset — cannot create host-visible scan temp dir".into())
-            })?;
-        home.join(".cache").join("scriptura").join("scan")
-    } else {
-        std::env::temp_dir()
-    };
+    let base = scan_cache_root()?;
+    std::fs::create_dir_all(&base).map_err(|e| map_diskish(&base, e))?;
+    // Absolute path for host flatpak-spawn --output-file=…
+    let base = base.canonicalize().unwrap_or(base);
+    redirect_process_tmpdir(&base);
+    // Single controlled area: purge leftover jobs from crashed/cancelled scans.
+    if let Ok(rd) = std::fs::read_dir(&base) {
+        for ent in rd.flatten() {
+            let name = ent.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("scriptura-scan-") {
+                let _ = std::fs::remove_dir_all(ent.path());
+            }
+        }
+    }
+    // Marker `scriptura-scan-` is used by pkill -f on cancel/timeout.
     let dir = base.join(format!("scriptura-scan-{stamp}"));
-    std::fs::create_dir_all(&dir).map_err(|e| ScanError::Message(e.to_string()))?;
-    Ok(dir)
+    std::fs::create_dir_all(&dir).map_err(|e| map_diskish(&dir, e))?;
+    Ok(dir.canonicalize().unwrap_or(dir))
 }

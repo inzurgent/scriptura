@@ -418,6 +418,22 @@ html[data-theme="dark"] .text-box-frame {
   margin-top: 3rem;
 }
 
+.scan-progress {
+  position: fixed;
+  left: 50%;
+  bottom: 1.25rem;
+  z-index: 60;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.9rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+  box-shadow: 0 12px 28px var(--shadow);
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;

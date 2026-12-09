@@ -287,6 +287,18 @@ fn scan_to_pdf(job: ScanJob) -> Result<u32, String> {
     scan::scan_to_pdf(&job).map_err(err_str)
 }
 
+#[tauri::command]
+fn scan_cancel() {
+    scan::cancel_all();
+}
+
+#[tauri::command]
+fn app_work_dir() -> Result<String, String> {
+    scan::app_work_dir()
+        .map(|p| p.display().to_string())
+        .map_err(err_str)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -294,6 +306,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            app_work_dir,
             pdf_page_count,
             pdf_page_text,
             pdf_search_page,
@@ -319,9 +332,15 @@ pub fn run() {
             scan_backend_info,
             scan_list_devices,
             scan_to_pdf,
+            scan_cancel,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Scriptura");
+        .build(tauri::generate_context!())
+        .expect("error while building Scriptura")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                scan::cancel_all();
+            }
+        });
 }
 
 #[cfg(test)]

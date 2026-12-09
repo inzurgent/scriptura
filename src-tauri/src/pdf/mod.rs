@@ -184,7 +184,18 @@ mod engine {
     use std::path::Path;
 
     fn map_err(e: impl std::fmt::Display) -> PdfError {
-        PdfError::Message(e.to_string())
+        let s = e.to_string();
+        if s.contains("No space left")
+            || s.contains("ENOSPC")
+            || s.contains("cannot fwrite")
+            || s.contains("No space left on device")
+        {
+            PdfError::Message(
+                "No space left on the write volume. Scriptura writes under ~/.cache/scriptura on /var/home (not sandbox /tmp or composefs /). Empty that cache or free space there, then try again.".into(),
+            )
+        } else {
+            PdfError::Message(s)
+        }
     }
 
     fn ensure_parent(path: &str) -> Result<(), PdfError> {

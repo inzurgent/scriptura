@@ -159,7 +159,8 @@ const FIXTURES = [
   { label: "7 · Pages A", path: `${FIXTURE_ROOT}/07-page-ops/pages-a.pdf` },
 ];
 
-const WORK = "/tmp/scriptura-ui-work";
+/** Replaced at startup via app_work_dir → ~/.cache/scriptura/work on /var/home. */
+const WORK_FALLBACK = "";
 const RENDER_DPI = 144;
 const PDF_SCALE = 72 / RENDER_DPI;
 const ZOOM_MIN = 0.25;
@@ -178,9 +179,19 @@ const OCR_LANG_OPTIONS = [
 ];
 
 let workSeq = 0;
+let workRoot = WORK_FALLBACK;
 function workOut(label: string): string {
   workSeq += 1;
-  return `${WORK}/${label}-${Date.now()}-${workSeq}.pdf`;
+  const root = workRoot || WORK_FALLBACK;
+  if (!root) {
+    throw new Error("Work directory not ready — reopen Scan in a moment");
+  }
+  return `${root}/${label}-${Date.now()}-${workSeq}.pdf`;
+}
+
+async function ensureWorkRoot(): Promise<void> {
+  if (workRoot && !workRoot.startsWith("/tmp")) return;
+  workRoot = await invoke<string>("app_work_dir");
 }
 
 function App() {
@@ -221,6 +232,7 @@ function App() {
   const [scanDialogOpen, setScanDialogOpen] = useState(false);
   const [scanContinueOpen, setScanContinueOpen] = useState(false);
   const [scanPendingOcr, setScanPendingOcr] = useState(false);
+  const [scanInFlight, setScanInFlight] = useState(false);
   const [scanListing, setScanListing] = useState(false);
   const [scanListError, setScanListError] = useState<string | null>(null);
   const [scanBackend, setScanBackend] = useState<ScanBackendInfo | null>(null);
@@ -289,6 +301,11 @@ function App() {
     invoke<ScanBackendInfo>("scan_backend_info")
       .then(setScanBackend)
       .catch(console.error);
+    invoke<string>("app_work_dir")
+      .then((dir) => {
+        workRoot = dir;
+      })
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -353,6 +370,8 @@ function App() {
     let unlistenDrop: (() => void) | undefined;
     getCurrentWindow()
       .onCloseRequested(async (event) => {
+        // Always tear down host scanimage so Plasma is not wedged on quit.
+        invoke("scan_cancel").catch(() => undefined);
         if (!dirtyRef.current) return;
         event.preventDefault();
         const discard = await ask(t(localeRef.current, "unsavedMessage"), {
@@ -1370,39 +1389,59 @@ function App() {
     );
   }
 
+  async function cancelScan() {
+    setStatus(t(locale, "scanCancelling"));
+    try {
+      await invoke("scan_cancel");
+    } catch (e) {
+      setStatus(String(e));
+    }
+  }
+
   async function runScanBatch(opts: {
     appendTo: string | null;
     pageCount: number;
     clearSaveTarget?: boolean;
   }): Promise<string | undefined> {
-    return applyMutation(
-      "scan",
-      async (out) => {
-        await invoke("scan_to_pdf", {
-          job: {
-            deviceId: scanDeviceId,
-            settings: {
-              dpi: scanDpi,
-              colorMode: scanColorMode,
-              // OCR runs once when the user chooses Done (not per page).
-              ocrAfter: false,
-              ocrLanguages: ocrLang,
-              pageSize: scanPageSize,
+    if (scanInFlight) {
+      setStatus(t(locale, "scanBusy"));
+      return undefined;
+    }
+    await ensureWorkRoot();
+    setScanInFlight(true);
+    try {
+      return await applyMutation(
+        "scan",
+        async (out) => {
+          await invoke("scan_to_pdf", {
+            job: {
+              deviceId: scanDeviceId,
+              settings: {
+                dpi: scanDpi,
+                colorMode: scanColorMode,
+                // OCR runs once when the user chooses Done (not per page).
+                ocrAfter: false,
+                ocrLanguages: ocrLang,
+                pageSize: scanPageSize,
+              },
+              appendTo: opts.appendTo,
+              outputPdf: out,
+              pageCount: opts.pageCount,
             },
-            appendTo: opts.appendTo,
-            outputPdf: out,
-            pageCount: opts.pageCount,
-          },
-        });
-      },
-      // Show the last page of the (possibly appended) document.
-      9999,
-      opts.clearSaveTarget ? { clearSaveTarget: true } : undefined,
-    );
+          });
+        },
+        // Show the last page of the (possibly appended) document.
+        9999,
+        opts.clearSaveTarget ? { clearSaveTarget: true } : undefined,
+      );
+    } finally {
+      setScanInFlight(false);
+    }
   }
 
   async function finishScanSession() {
     setScanContinueOpen(false);
+    invoke("scan_cancel").catch(() => undefined);
     const wantOcr = scanPendingOcr;
     setScanPendingOcr(false);
     const doc = scanDocPathRef.current || pathRef.current;
@@ -1426,6 +1465,10 @@ function App() {
   finishScanSessionRef.current = finishScanSession;
 
   async function continueScanSession() {
+    if (scanInFlight || busy) {
+      setStatus(t(locale, "scanBusy"));
+      return;
+    }
     setScanContinueOpen(false);
     const appendTo = scanDocPathRef.current || pathRef.current;
     if (!appendTo) {
@@ -1942,7 +1985,16 @@ function App() {
         </div>
       </div>
 
-      {scanContinueOpen ? (
+      {scanInFlight ? (
+        <div className="scan-progress" role="status" aria-live="polite">
+          <span>{t(locale, "scanScanning")}</span>
+          <button type="button" className="btn-secondary" onClick={cancelScan}>
+            {t(locale, "scanCancelInFlight")}
+          </button>
+        </div>
+      ) : null}
+
+      {scanContinueOpen && !scanInFlight ? (
         <div
           className="modal-backdrop"
           role="presentation"
@@ -1975,7 +2027,7 @@ function App() {
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || scanInFlight}
                 onClick={() =>
                   continueScanSession().catch((err) => setStatus(String(err)))
                 }

@@ -12,7 +12,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## Download (Bazzite)
 
-**Current:** [`flatpak-bazzite-20`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-20)
+**Current:** [`flatpak-bazzite-21`](https://github.com/inzurgent/scriptura/releases/tag/flatpak-bazzite-21)
 
 ### Required reinstall (finish-args do not update in place)
 
@@ -20,7 +20,7 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-20/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/flatpak-bazzite-21/org.scriptura.Scriptura.flatpak
 
 # REQUIRED — clear overrides + remove old build so new finish-args apply
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
@@ -71,7 +71,8 @@ On launch, stderr should show:
 **bazzite-17:** document zoom — Ctrl+wheel, toolbar +/− / Fit width / Fit page / 100%, Ctrl+=/−/0.  
 **bazzite-18:** Scan to PDF opens a scanner picker dialog (SANE list, last device, color/DPI/page size); empty list + Refresh; Flatpak `--device=all` for scanners.  
 **bazzite-19:** Prefer host `scanimage` via `flatpak-spawn` (`--talk-name=org.freedesktop.Flatpak`); hide `test:` when real devices exist; label test-only clearly.  
-**bazzite-20:** After each scan, Continue/Done dialog appends more pages into the same PDF; OCR-after-scan runs once on Done.
+**bazzite-20:** After each scan, Continue/Done dialog appends more pages into the same PDF; OCR-after-scan runs once on Done.  
+**bazzite-21:** Host scanimage kill/timeout/cancel; all scan/MuPDF/work temps under `~/.cache/scriptura` on `/var/home` (never sandbox `/tmp` or composefs `/`); JPEG pages; ENOSPC names the path; Cancel during scan.
 
 ## Display / crash / warning history
 

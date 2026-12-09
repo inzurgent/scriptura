@@ -17,6 +17,18 @@ export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export WEBKIT_DISABLE_COMPOSITING_MODE=1
 export __NV_DISABLE_EXPLICIT_SYNC=1
 
+# Keep MuPDF + scan scratch on /var/home (XDG cache). Never rely on sandbox /tmp
+# or composefs / — ENOSPC there wedges Plasma even when ~/Downloads has space.
+SCRIPTURA_CACHE="${XDG_CACHE_HOME:-${HOME}/.cache}/scriptura"
+case "$SCRIPTURA_CACHE" in
+  /tmp|/tmp/*|/) SCRIPTURA_CACHE="${HOME}/.cache/scriptura" ;;
+esac
+mkdir -p "$SCRIPTURA_CACHE/tmp" "$SCRIPTURA_CACHE/scan" "$SCRIPTURA_CACHE/work" 2>/dev/null || true
+export TMPDIR="${SCRIPTURA_CACHE}/tmp"
+export TMP="$TMPDIR"
+export TEMP="$TMPDIR"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
+
 # Prefer xdg-desktop-portal file dialogs.
 export GTK_USE_PORTAL="${GTK_USE_PORTAL:-1}"
 
