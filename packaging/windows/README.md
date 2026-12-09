@@ -1,17 +1,17 @@
 # Scriptura for Windows
 
 App ID / product: **Scriptura** (`org.scriptura.app`)  
-Feature parity target: Linux Flatpak **bazzite-24** (main shared UI).
+Feature parity: shared UI with Linux builds on **[`v0.1.0`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.0)**.
 
 ## Download
 
-GitHub Releases tagged `windows-*`. Prefer [`windows-4`](https://github.com/inzurgent/scriptura/releases/tag/windows-4) (Settings, language, chrome polish, autosave / Documents/scan prefs; matches Flatpak bazzite-24).
+**Current release:** [`v0.1.0`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.0)
 
-Artifact: **NSIS installer** `Scriptura_<version>_x64-setup.exe`
+Artifact: **NSIS installer** [`Scriptura_0.1.0_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.0/Scriptura_0.1.0_x64-setup.exe)
 
 ### Install
 
-1. Download the `-setup.exe` from the release Assets.
+1. Download the `-setup.exe` from the [v0.1.0](https://github.com/inzurgent/scriptura/releases/tag/v0.1.0) Assets.
 2. Run the installer (per-user or machine — NSIS offers both).
 3. Start **Scriptura** from the Start menu.
 
@@ -30,18 +30,18 @@ Artifact: **NSIS installer** `Scriptura_<version>_x64-setup.exe`
 
 - **Scan to PDF** opens the shared scanner dialog; on Windows it explains that hardware scanning is not available yet.
 - **WIA remains a stub** — use **Images → PDF** (or scan externally, then open).
-- Linux Flatpak continues to use SANE/`scanimage` with a real device picker.
+- Linux Flatpak / AppImage use SANE/`scanimage`.
 
 ## Build (CI)
 
 GitHub Actions: [`.github/workflows/windows.yml`](../../.github/workflows/windows.yml)
 
 ```bash
-# Tag + push (preferred)
-git tag windows-1
-git push origin windows-1
+# Preferred: cut a version release tag (uploads NSIS onto that GitHub Release)
+git tag v0.1.1
+git push origin v0.1.1
 
-# Or Actions → Windows → Run workflow → tag windows-1
+# Or Actions → Windows → Run workflow → tag v0.1.1
 ```
 
 Local (on a Windows machine with VS Build Tools, LLVM, Node, Rust):

@@ -2,20 +2,19 @@
 
 Tauri **AppImage** bundle for x86_64 Linux (portable alternative to Flatpak).
 
-Feature parity target: Flatpak **bazzite-24** / Windows **windows-4** (shared UI on main).
+Feature parity: shared UI with Flatpak / Windows on **[`v0.1.0`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.0)**.
 
 ## Download
 
-GitHub Releases tagged `appimage-*`. Prefer [`appimage-1`](https://github.com/inzurgent/scriptura/releases/tag/appimage-1).
+**Current release:** [`v0.1.0`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.0)
 
-Artifact: **`Scriptura_<version>_amd64.AppImage`** (exact name may vary slightly by Tauri version).
+Artifact: [`Scriptura_0.1.0_amd64.AppImage`](https://github.com/inzurgent/scriptura/releases/download/v0.1.0/Scriptura_0.1.0_amd64.AppImage)
 
 ### Run
 
 ```bash
 curl -L -o Scriptura.AppImage \
-  https://github.com/inzurgent/scriptura/releases/download/appimage-1/Scriptura_0.1.0_amd64.AppImage
-# If the asset name differs, download from the release page Assets list.
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.0/Scriptura_0.1.0_amd64.AppImage
 chmod +x Scriptura.AppImage
 ./Scriptura.AppImage
 ```
@@ -29,15 +28,15 @@ Optional: install to `~/Applications/` or `/usr/local/bin/`.
 - Optional OCR: host `tesseract` on `PATH` (+ eng/deu data)
 - Optional scan: host `scanimage` (SANE)
 
-On **Bazzite**, Flatpak (`flatpak-bazzite-*`) remains the primary install; AppImage is for other distros or users who prefer a single-file binary.
+On **Bazzite**, Flatpak remains the primary install; AppImage is for other distros or a single-file binary.
 
 ## Build (CI)
 
 GitHub Actions: [`.github/workflows/linux-appimage.yml`](../../.github/workflows/linux-appimage.yml)
 
 ```bash
-git tag appimage-1
-git push origin appimage-1
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
 Local (Debian/Ubuntu-like):

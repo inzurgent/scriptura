@@ -1,8 +1,8 @@
-# Build Scriptura Linux AppImage (Tauri) and attach to a GitHub Release.
+# Build Scriptura Linux AppImage and attach to the unified version GitHub Release.
 #
 # Triggers:
-#   - Push tag `appimage-*` (e.g. appimage-1)
-#   - workflow_dispatch (manual; optional tag name input)
+#   - Push tag `v*` (e.g. v0.1.1) — same tag as Windows workflow
+#   - workflow_dispatch (manual; tag name input)
 #
 # Needs: Actions → General → Workflow permissions → Read and write.
 
@@ -11,13 +11,13 @@ name: Linux AppImage
 on:
   push:
     tags:
-      - "appimage-*"
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create/update (e.g. appimage-1)"
+        description: "Release tag to create/update (e.g. v0.1.1)"
         required: true
-        default: "appimage-1"
+        default: "v0.1.0"
 
 permissions:
   contents: write
@@ -88,31 +88,12 @@ jobs:
           NO_STRIP: true
         with:
           tagName: ${{ steps.tag.outputs.name }}
-          releaseName: "Linux AppImage ${{ steps.tag.outputs.name }}"
+          releaseName: "Scriptura ${{ steps.tag.outputs.name }}"
           releaseBody: |
-            ### Scriptura for Linux (AppImage)
+            Unified Scriptura release — Flatpak, Windows NSIS, and Linux AppImage assets.
 
-            Matches Flatpak **bazzite-24** / Windows **windows-4** shared UI: Settings (language EN/DE, theme, accent, zoom, Autosave, Continue one-PDF, Documents/scan), denser chrome, auto-clean of leftover work/scan temps, PDF edit / OCR / images→PDF / annotations.
-
-            **Artifact:** `Scriptura_*.AppImage` (x86_64)
-
-            #### Run
-            ```bash
-            chmod +x Scriptura_*.AppImage
-            ./Scriptura_*.AppImage
-            ```
-
-            Optional: move to `~/Applications/` or `/usr/local/bin/`.
-
-            #### OCR
-            Install Tesseract (`tesseract-ocr` + eng/deu packs) on the host and ensure `tesseract` is on `PATH`.
-            Scriptura can also download eng/deu tessdata into the user cache on first OCR use.
-
-            #### Scanner
-            Uses host `scanimage` (SANE) when available. On immutable desktops (Bazzite), the **Flatpak** build remains the primary path (`flatpak-bazzite-*`).
-
-            #### Note
-            AppImage is unsigned. Some desktops need FUSE / `libfuse2` to run AppImages, or extract with `--appimage-extract`.
+            See the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}) Assets for each platform.
+            Prefer keeping Flatpak attached manually (or via packaging/flatpak/build.sh) alongside CI-built Windows/AppImage.
           releaseDraft: false
           prerelease: false
           args: --bundles appimage

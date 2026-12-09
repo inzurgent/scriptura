@@ -1,8 +1,8 @@
-# Build Scriptura for Windows (NSIS installer) and attach to a GitHub Release.
+# Build Scriptura Windows NSIS and attach to the unified version GitHub Release.
 #
 # Triggers:
-#   - Push tag `windows-*` (e.g. windows-1)
-#   - workflow_dispatch (manual; optional tag name input)
+#   - Push tag `v*` (e.g. v0.1.1) — same tag as AppImage workflow
+#   - workflow_dispatch (manual; tag name input)
 #
 # Needs: Actions → General → Workflow permissions → Read and write.
 
@@ -11,13 +11,13 @@ name: Windows
 on:
   push:
     tags:
-      - "windows-*"
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create/update (e.g. windows-1)"
+        description: "Release tag to create/update (e.g. v0.1.1)"
         required: true
-        default: "windows-1"
+        default: "v0.1.0"
 
 permissions:
   contents: write
@@ -85,27 +85,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ""
         with:
           tagName: ${{ steps.tag.outputs.name }}
-          releaseName: "Windows ${{ steps.tag.outputs.name }}"
+          releaseName: "Scriptura ${{ steps.tag.outputs.name }}"
           releaseBody: |
-            ### Scriptura for Windows
+            Unified Scriptura release — Flatpak, Windows NSIS, and Linux AppImage assets.
 
-            Matches Linux Flatpak **bazzite-24** feature set on shared UI: Settings (language EN/DE, theme, accent, default zoom, Autosave, Continue one-PDF vs separate, Documents/scan), denser chrome, PDF edit / FreeText / DnD / OCR / images→PDF / annotations, auto-clean of leftover work/scan temps.
-
-            **Artifact:** NSIS installer (`Scriptura_*_x64-setup.exe`)
-
-            #### Install
-            1. Download the `-setup.exe` from Assets below.
-            2. Run the installer (WebView2 Runtime is required — Windows 10/11 usually have it).
-            3. Launch **Scriptura** from the Start menu.
-
-            #### Optional: OCR (Tesseract)
-            Install [UB Mannheim Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) and ensure `tesseract.exe` is on `PATH`.
-            Scriptura downloads eng/deu tessdata into `%LOCALAPPDATA%\scriptura\tessdata` on first OCR use.
-
-            #### Scanner
-            **WIA is not wired yet** — use **Images → PDF** for now. Hardware Scan to PDF is Linux Flatpak (SANE) only.
-
-            Linux Flatpak: `flatpak-bazzite-*` releases.
+            See the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}) Assets for each platform.
+            Prefer keeping Flatpak attached manually (or via packaging/flatpak/build.sh) alongside CI-built Windows/AppImage.
           releaseDraft: false
           prerelease: false
           args: --bundles nsis

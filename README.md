@@ -1,12 +1,46 @@
 # Scriptura
 
-**AGPL-3.0** open-source PDF editor for **Linux (Flatpak / Bazzite)** and **Windows**.
+**AGPL-3.0** open-source PDF editor for **Linux (Flatpak / AppImage)** and **Windows**.
 
 Fast viewing, **real base-content text editing**, page organize, **images→PDF / scan-to-PDF**, **searchable OCR** (Tesseract), and core annotations — aiming at PDF-XChange usefulness without Wine or commercial SDKs.
 
 **Stack:** Tauri 2 + Rust core + **MuPDF** (AGPL) + **Tesseract** (external process) + **SANE** (`scanimage`) / WIA stub.
 
 **Repository:** https://github.com/inzurgent/scriptura
+
+## Download
+
+**Current release:** [**v0.1.0**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.0) — Flatpak, Windows NSIS, and Linux AppImage in one place.
+
+### Flatpak (Bazzite / Linux)
+
+```bash
+curl -L -o org.scriptura.Scriptura.flatpak \
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.0/org.scriptura.Scriptura.flatpak
+flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
+flatpak uninstall --user -y org.scriptura.Scriptura || true
+flatpak install --user --bundle ./org.scriptura.Scriptura.flatpak
+flatpak run org.scriptura.Scriptura
+```
+
+Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatpak/README.md).
+
+### Windows
+
+Download [`Scriptura_0.1.0_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.0/Scriptura_0.1.0_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
+
+OCR needs Tesseract on `PATH` (optional). Hardware scanning is Linux-only for now — use Images→PDF. Details: [`packaging/windows/README.md`](./packaging/windows/README.md).
+
+### Linux AppImage
+
+```bash
+curl -L -o Scriptura.AppImage \
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.0/Scriptura_0.1.0_amd64.AppImage
+chmod +x Scriptura.AppImage
+./Scriptura.AppImage
+```
+
+Details: [`packaging/appimage/README.md`](./packaging/appimage/README.md).
 
 ## Status
 
@@ -22,36 +56,7 @@ MVP core in progress:
 - [x] SANE scan via `scanimage` (Linux; WIA still stub on Windows)
 - [x] Flatpak (GNOME 49) — installable `.flatpak` with Tesseract + SANE
 - [x] Windows packaging (NSIS via GitHub Actions; WIA still stub)
-
-## Flatpak / Bazzite
-
-Build (needs `flatpak` + `flatpak-builder`; first run downloads GNOME 49 SDK):
-
-```bash
-./packaging/flatpak/build.sh
-# → packaging/flatpak/org.scriptura.Scriptura.flatpak
-```
-
-Install on **Bazzite**:
-
-```bash
-flatpak install --user --bundle org.scriptura.Scriptura.flatpak
-flatpak run org.scriptura.Scriptura
-```
-
-Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatpak/README.md).
-
-## Windows
-
-NSIS installer from GitHub Releases (`windows-*` tags), built by [`.github/workflows/windows.yml`](./.github/workflows/windows.yml).
-
-```text
-https://github.com/inzurgent/scriptura/releases/tag/windows-2
-```
-
-Install: run `Scriptura_*_x64-setup.exe`. OCR needs Tesseract on `PATH` (optional). Scanner WIA is stubbed — use Images→PDF. Zoom: Ctrl+wheel / toolbar.
-
-Details: [`packaging/windows/README.md`](./packaging/windows/README.md).
+- [x] Linux AppImage (Tauri via GitHub Actions)
 
 ## Develop
 
@@ -72,8 +77,15 @@ cargo run --features pdf-engine --bin scriptura-smoke
 
 Enable/disable MuPDF via Cargo feature `pdf-engine` (on by default).
 
+Build Flatpak locally:
+
+```bash
+./packaging/flatpak/build.sh
+# → packaging/flatpak/org.scriptura.Scriptura.flatpak
+```
+
 ## License
 
 GNU Affero General Public License v3.0 — see [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE).
 
-Corresponding source must be offered with every binary distribution (Flatpak, Windows installer).
+Corresponding source must be offered with every binary distribution (Flatpak, Windows installer, AppImage).
