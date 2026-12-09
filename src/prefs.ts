@@ -15,6 +15,8 @@ export type UiPrefs = {
    * Absolute path preferred; created on use when possible.
    */
   scanSaveDir: string | null;
+  /** When true, scans land in Documents/scan without prompting (not dirty). */
+  autosave: boolean;
 };
 
 const STORAGE_KEY = "scriptura.uiPrefs";
@@ -28,6 +30,7 @@ export const defaultUiPrefs: UiPrefs = {
   accentColor: null,
   scanContinueMode: "onePdf",
   scanSaveDir: null,
+  autosave: true,
 };
 
 function normalizeHex(raw: string): string | null {
@@ -68,6 +71,10 @@ export function loadUiPrefs(): UiPrefs {
       accentColor: accent,
       scanContinueMode: contOk ? cont : defaultUiPrefs.scanContinueMode,
       scanSaveDir: saveDir,
+      autosave:
+        typeof parsed.autosave === "boolean"
+          ? parsed.autosave
+          : defaultUiPrefs.autosave,
     };
   } catch {
     return { ...defaultUiPrefs };

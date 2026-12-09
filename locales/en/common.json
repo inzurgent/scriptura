@@ -62,6 +62,8 @@
   "prefScanSaveDirHint": "Default: Documents/scan. Leave empty for that default. Filenames stay scan-….pdf.",
   "prefScanSaveDirReset": "Use Documents/scan",
   "prefCleanupWorkScans": "Clean leftover work/scan-*.pdf",
+  "prefAutosave": "Autosave scans",
+  "prefAutosaveHint": "On: write to Documents/scan without prompting. Off: keep unsaved and use Save / Save As.",
   "language": "Language",
   "theme": "Theme",
   "themeLight": "Light",

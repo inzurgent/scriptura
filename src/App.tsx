@@ -1490,15 +1490,22 @@ function App() {
       return undefined;
     }
     await ensureWorkRoot();
-    await ensureScanSaveRoot(uiPrefsRef.current.scanSaveDir);
+    const autosave = uiPrefsRef.current.autosave;
+    if (autosave || opts.sessionPath) {
+      await ensureScanSaveRoot(uiPrefsRef.current.scanSaveDir);
+    }
     // Drop old cumulative trail left in cache/work from earlier builds.
     invoke<number>("cleanup_work_scan_leftovers").catch(() => undefined);
     setScanInFlight(true);
     try {
+      // One-PDF Continue reuses sessionPath. New files: Documents/scan when
+      // autosave is on; otherwise cache work/ and leave dirty for Save As.
       const outPath =
         opts.sessionPath && opts.sessionPath.trim()
           ? opts.sessionPath.trim()
-          : scanFileOut();
+          : autosave
+            ? scanFileOut()
+            : workOut("scan");
       return await applyMutation(
         "scan",
         async (out) => {
@@ -1521,10 +1528,9 @@ function App() {
         },
         // Show the last page of the (possibly appended) document.
         9999,
-        {
-          outPath,
-          bindSaveTarget: true,
-        },
+        autosave || opts.sessionPath
+          ? { outPath, bindSaveTarget: autosave }
+          : { outPath, clearSaveTarget: true },
       );
     } finally {
       setScanInFlight(false);
@@ -1919,6 +1925,17 @@ function App() {
                   </button>
                 </span>
               </label>
+              <label className="check field">
+                <input
+                  type="checkbox"
+                  checked={uiPrefs.autosave}
+                  onChange={(e) =>
+                    setUiPrefs((p) => ({ ...p, autosave: e.target.checked }))
+                  }
+                />
+                {t(locale, "prefAutosave")}
+              </label>
+              <p className="settings-hint">{t(locale, "prefAutosaveHint")}</p>
               <label className="field">
                 {t(locale, "prefScanContinue")}
                 <select

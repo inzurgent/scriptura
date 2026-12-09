@@ -73,7 +73,7 @@ On launch, stderr should show:
 **bazzite-19:** Prefer host `scanimage` via `flatpak-spawn` (`--talk-name=org.freedesktop.Flatpak`); hide `test:` when real devices exist; label test-only clearly.  
 **bazzite-20:** After each scan, Continue/Done dialog appends more pages into the same PDF; OCR-after-scan runs once on Done.  
 **bazzite-21:** Host scanimage kill/timeout/cancel; all scan/MuPDF/work temps under `~/.cache/scriptura` on `/var/home` (never sandbox `/tmp` or composefs `/`); JPEG pages; ENOSPC names the path; Cancel during scan.  
-**bazzite-22:** Settings — default zoom on open, accent button color, Continue scan mode (one PDF vs separate), scan save folder default `Documents/scan`.
+**bazzite-22:** Settings — default zoom on open, accent button color, Continue scan mode (one PDF vs separate), Autosave, scan save folder default `Documents/scan`; one-PDF Continue appends in place (no cumulative work/ trail).
 
 ## Display / crash / warning history
 
