@@ -991,21 +991,73 @@ fn ensure_writable_dir_path(dir: PathBuf) -> Result<PathBuf, ScanError> {
     Ok(dir)
 }
 
-/// Remove leftover `scan-*.pdf` files from the cache work dir (old Continue trail).
-pub fn cleanup_work_scan_leftovers() -> Result<u32, ScanError> {
-    let work = app_work_dir()?;
+/// Remove leftover scan scratch from the cache:
+/// - `work/scan-*.pdf` (old Continue trail / autosave-off sessions)
+/// - `scan/scriptura-scan-*` job dirs (host scanimage pages)
+///
+/// `keep` — absolute path to leave alone (e.g. the PDF still open after Done
+/// with Autosave off). Compared by canonical path when possible.
+pub fn cleanup_work_scan_leftovers(keep: Option<&Path>) -> Result<u32, ScanError> {
+    let keep_canon = keep.and_then(|p| {
+        let trimmed = p.to_string_lossy();
+        let trimmed = trimmed.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let pb = PathBuf::from(trimmed);
+        Some(pb.canonicalize().unwrap_or(pb))
+    });
+    let is_kept = |path: &Path| -> bool {
+        let Some(ref keep) = keep_canon else {
+            return false;
+        };
+        let cand = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        &cand == keep
+    };
+
     let mut removed = 0u32;
-    if let Ok(rd) = std::fs::read_dir(&work) {
-        for ent in rd.flatten() {
-            let name = ent.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with("scan-") && name.ends_with(".pdf") {
-                if std::fs::remove_file(ent.path()).is_ok() {
+
+    if let Ok(work) = app_work_dir() {
+        if let Ok(rd) = std::fs::read_dir(&work) {
+            for ent in rd.flatten() {
+                let name = ent.file_name();
+                let name = name.to_string_lossy();
+                if !(name.starts_with("scan-") && name.ends_with(".pdf")) {
+                    continue;
+                }
+                let path = ent.path();
+                if is_kept(&path) {
+                    continue;
+                }
+                if std::fs::remove_file(&path).is_ok() {
                     removed += 1;
                 }
             }
         }
     }
+
+    // Stale scanimage job folders (pages / cancelled runs). Skip if a live
+    // process still holds the marker — cancel_all should run first on quit.
+    if let Ok(base) = scan_cache_root() {
+        if let Ok(rd) = std::fs::read_dir(&base) {
+            for ent in rd.flatten() {
+                let name = ent.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with("scriptura-scan-") {
+                    continue;
+                }
+                let path = ent.path();
+                if path.is_dir() {
+                    if std::fs::remove_dir_all(&path).is_ok() {
+                        removed += 1;
+                    }
+                } else if std::fs::remove_file(&path).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+
     Ok(removed)
 }
 

@@ -89,7 +89,7 @@ jobs:
           releaseBody: |
             ### Scriptura for Windows
 
-            Same feature set as Linux Flatpak **bazzite-16** (PDF edit, FreeText plain text, DnD open, OCR, images→PDF, annotations).
+            Matches Linux Flatpak **bazzite-24** feature set on shared UI: Settings (language EN/DE, theme, accent, default zoom, Autosave, Continue one-PDF vs separate, Documents/scan), denser chrome, PDF edit / FreeText / DnD / OCR / images→PDF / annotations, auto-clean of leftover work/scan temps.
 
             **Artifact:** NSIS installer (`Scriptura_*_x64-setup.exe`)
 
@@ -103,9 +103,9 @@ jobs:
             Scriptura downloads eng/deu tessdata into `%LOCALAPPDATA%\scriptura\tessdata` on first OCR use.
 
             #### Scanner
-            **WIA is not wired yet** — use **Images → PDF** for now.
+            **WIA is not wired yet** — use **Images → PDF** for now. Hardware Scan to PDF is Linux Flatpak (SANE) only.
 
-            Linux Flatpak remains the primary Bazzite path (`flatpak-bazzite-*` releases).
+            Linux Flatpak: `flatpak-bazzite-*` releases.
           releaseDraft: false
           prerelease: false
           args: --bundles nsis

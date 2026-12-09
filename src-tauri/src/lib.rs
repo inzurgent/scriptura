@@ -314,8 +314,13 @@ fn ensure_writable_dir(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn cleanup_work_scan_leftovers() -> Result<u32, String> {
-    scan::cleanup_work_scan_leftovers().map_err(err_str)
+fn cleanup_work_scan_leftovers(keep_path: Option<String>) -> Result<u32, String> {
+    let keep = keep_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::Path::new);
+    scan::cleanup_work_scan_leftovers(keep).map_err(err_str)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -361,6 +366,7 @@ pub fn run() {
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
                 scan::cancel_all();
+                let _ = scan::cleanup_work_scan_leftovers(None);
             }
         });
 }

@@ -1,11 +1,11 @@
 # Scriptura for Windows
 
 App ID / product: **Scriptura** (`org.scriptura.app`)  
-Feature parity target: Linux Flatpak **bazzite-18** (main).
+Feature parity target: Linux Flatpak **bazzite-24** (main shared UI).
 
 ## Download
 
-GitHub Releases tagged `windows-*`. Prefer [`windows-3`](https://github.com/inzurgent/scriptura/releases/tag/windows-3) (scanner picker dialog; matches Flatpak bazzite-18).
+GitHub Releases tagged `windows-*`. Prefer [`windows-4`](https://github.com/inzurgent/scriptura/releases/tag/windows-4) (Settings, language, chrome polish, autosave / Documents/scan prefs; matches Flatpak bazzite-24).
 
 Artifact: **NSIS installer** `Scriptura_<version>_x64-setup.exe`
 

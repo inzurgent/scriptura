@@ -346,7 +346,10 @@ function App() {
         workRoot = dir;
       })
       .catch(() => undefined);
-    invoke<number>("cleanup_work_scan_leftovers").catch(() => undefined);
+    // Drop leftover work/scan-*.pdf and scan job dirs from prior sessions.
+    invoke<number>("cleanup_work_scan_leftovers", { keepPath: null }).catch(
+      () => undefined,
+    );
   }, []);
 
   useEffect(() => {
@@ -1500,7 +1503,9 @@ function App() {
       await ensureScanSaveRoot(uiPrefsRef.current.scanSaveDir);
     }
     // Drop old cumulative trail left in cache/work from earlier builds.
-    invoke<number>("cleanup_work_scan_leftovers").catch(() => undefined);
+    invoke<number>("cleanup_work_scan_leftovers", {
+      keepPath: opts.sessionPath ?? pathRef.current ?? null,
+    }).catch(() => undefined);
     setScanInFlight(true);
     try {
       // One-PDF Continue reuses sessionPath. New files: Documents/scan when
@@ -1548,22 +1553,31 @@ function App() {
     const wantOcr = scanPendingOcr;
     setScanPendingOcr(false);
     const doc = scanDocPathRef.current || pathRef.current;
-    if (!wantOcr || !doc) return;
-    await applyMutation(
-      "ocr",
-      async (out) => {
-        await invoke("ocr_ensure_packs");
-        await invoke("ocr_make_searchable", {
-          req: {
-            inputPdf: doc,
-            outputPdf: out,
-            languages: ocrLang,
-            dpi: scanDpi || 200,
+    try {
+      if (wantOcr && doc) {
+        await applyMutation(
+          "ocr",
+          async (out) => {
+            await invoke("ocr_ensure_packs");
+            await invoke("ocr_make_searchable", {
+              req: {
+                inputPdf: doc,
+                outputPdf: out,
+                languages: ocrLang,
+                dpi: scanDpi || 200,
+              },
+            });
           },
-        });
-      },
-      0,
-    );
+          0,
+        );
+      }
+    } finally {
+      // Keep the open PDF when Autosave was off (still under work/scan-*.pdf).
+      const keep = pathRef.current || scanDocPathRef.current || null;
+      invoke<number>("cleanup_work_scan_leftovers", { keepPath: keep }).catch(
+        () => undefined,
+      );
+    }
   }
   finishScanSessionRef.current = finishScanSession;
 
@@ -2001,20 +2015,6 @@ function App() {
                 }
               >
                 {t(locale, "prefScanSaveDirReset")}
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={busy}
-                onClick={() => {
-                  invoke<number>("cleanup_work_scan_leftovers")
-                    .then((n) =>
-                      setStatus(`${t(locale, "prefCleanupWorkScans")}: ${n}`),
-                    )
-                    .catch((e) => setStatus(String(e)));
-                }}
-              >
-                {t(locale, "prefCleanupWorkScans")}
               </button>
               <label className="field">
                 {t(locale, "fixtures")}
