@@ -1,11 +1,11 @@
 # Scriptura for Windows
 
 App ID / product: **Scriptura** (`org.scriptura.app`)  
-Feature parity target: Linux Flatpak **bazzite-16** (main).
+Feature parity target: Linux Flatpak **bazzite-18** (main).
 
 ## Download
 
-GitHub Releases tagged `windows-*`. Prefer [`windows-2`](https://github.com/inzurgent/scriptura/releases/tag/windows-2) (includes document zoom; matches Flatpak bazzite-17).
+GitHub Releases tagged `windows-*`. Prefer [`windows-3`](https://github.com/inzurgent/scriptura/releases/tag/windows-3) (scanner picker dialog; matches Flatpak bazzite-18).
 
 Artifact: **NSIS installer** `Scriptura_<version>_x64-setup.exe`
 
@@ -28,8 +28,9 @@ Artifact: **NSIS installer** `Scriptura_<version>_x64-setup.exe`
 
 ### Scanner notes
 
-- **WIA is a stub** in this release. Use **Images → PDF** (or scan externally, then open).
-- Linux Flatpak continues to use SANE/`scanimage`.
+- **Scan to PDF** opens the shared scanner dialog; on Windows it explains that hardware scanning is not available yet.
+- **WIA remains a stub** — use **Images → PDF** (or scan externally, then open).
+- Linux Flatpak continues to use SANE/`scanimage` with a real device picker.
 
 ## Build (CI)
 
