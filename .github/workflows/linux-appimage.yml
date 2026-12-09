@@ -1,0 +1,126 @@
+# Build Scriptura Linux AppImage (Tauri) and attach to a GitHub Release.
+#
+# Triggers:
+#   - Push tag `appimage-*` (e.g. appimage-1)
+#   - workflow_dispatch (manual; optional tag name input)
+#
+# Needs: Actions → General → Workflow permissions → Read and write.
+
+name: Linux AppImage
+
+on:
+  push:
+    tags:
+      - "appimage-*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/update (e.g. appimage-1)"
+        required: true
+        default: "appimage-1"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: appimage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-appimage:
+    name: Build Linux AppImage
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            librsvg2-dev \
+            patchelf \
+            libfuse2 \
+            clang \
+            cmake \
+            pkg-config
+
+      - name: Install frontend deps
+        run: npm ci --legacy-peer-deps
+
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Tauri (AppImage)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Avoid strip failures on some Ubuntu binutils + AppImage toolchains.
+          NO_STRIP: true
+        with:
+          tagName: ${{ steps.tag.outputs.name }}
+          releaseName: "Linux AppImage ${{ steps.tag.outputs.name }}"
+          releaseBody: |
+            ### Scriptura for Linux (AppImage)
+
+            Matches Flatpak **bazzite-24** / Windows **windows-4** shared UI: Settings (language EN/DE, theme, accent, zoom, Autosave, Continue one-PDF, Documents/scan), denser chrome, auto-clean of leftover work/scan temps, PDF edit / OCR / images→PDF / annotations.
+
+            **Artifact:** `Scriptura_*.AppImage` (x86_64)
+
+            #### Run
+            ```bash
+            chmod +x Scriptura_*.AppImage
+            ./Scriptura_*.AppImage
+            ```
+
+            Optional: move to `~/Applications/` or `/usr/local/bin/`.
+
+            #### OCR
+            Install Tesseract (`tesseract-ocr` + eng/deu packs) on the host and ensure `tesseract` is on `PATH`.
+            Scriptura can also download eng/deu tessdata into the user cache on first OCR use.
+
+            #### Scanner
+            Uses host `scanimage` (SANE) when available. On immutable desktops (Bazzite), the **Flatpak** build remains the primary path (`flatpak-bazzite-*`).
+
+            #### Note
+            AppImage is unsigned. Some desktops need FUSE / `libfuse2` to run AppImages, or extract with `--appimage-extract`.
+          releaseDraft: false
+          prerelease: false
+          args: --bundles appimage
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: scriptura-linux-appimage
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
