@@ -18,3 +18,17 @@ export function t(locale: Locale, key: keyof Messages): string {
 export function availableLocales(): Locale[] {
   return ["en", "de"];
 }
+
+/** Native language name for Settings (not translated). */
+export function localeNativeName(code: Locale): string {
+  switch (code) {
+    case "de":
+      return "Deutsch";
+    default:
+      return "English";
+  }
+}
+
+export function isLocale(value: unknown): value is Locale {
+  return value === "en" || value === "de";
+}

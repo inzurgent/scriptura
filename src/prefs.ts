@@ -1,9 +1,13 @@
 /** Persisted UI prefs (localStorage — survives Flatpak relaunches). */
 
+import { detectLocale, isLocale, type Locale } from "./i18n";
+
 export type DefaultZoomMode = "fitWidth" | "fitPage" | "100" | "custom";
 export type ScanContinueMode = "onePdf" | "separatePdfs";
 
 export type UiPrefs = {
+  /** UI language (en/de). */
+  locale: Locale;
   defaultZoomMode: DefaultZoomMode;
   /** Used when defaultZoomMode === "custom" (25–400). */
   defaultZoomPercent: number;
@@ -25,6 +29,7 @@ export const DEFAULT_ACCENT_LIGHT = "#2c5f52";
 export const DEFAULT_ACCENT_DARK = "#5a9a88";
 
 export const defaultUiPrefs: UiPrefs = {
+  locale: "en",
   defaultZoomMode: "fitWidth",
   defaultZoomPercent: 100,
   accentColor: null,
@@ -43,7 +48,9 @@ function normalizeHex(raw: string): string | null {
 export function loadUiPrefs(): UiPrefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...defaultUiPrefs };
+    if (!raw) {
+      return { ...defaultUiPrefs, locale: detectLocale() };
+    }
     const parsed = JSON.parse(raw) as Partial<UiPrefs>;
     const mode = parsed.defaultZoomMode;
     const zoomOk =
@@ -63,6 +70,7 @@ export function loadUiPrefs(): UiPrefs {
         ? parsed.scanSaveDir.trim()
         : null;
     return {
+      locale: isLocale(parsed.locale) ? parsed.locale : detectLocale(),
       defaultZoomMode: zoomOk ? mode : defaultUiPrefs.defaultZoomMode,
       defaultZoomPercent:
         Number.isFinite(pct) && pct >= 25 && pct <= 400
@@ -77,7 +85,7 @@ export function loadUiPrefs(): UiPrefs {
           : defaultUiPrefs.autosave,
     };
   } catch {
-    return { ...defaultUiPrefs };
+    return { ...defaultUiPrefs, locale: detectLocale() };
   }
 }
 

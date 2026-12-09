@@ -3,7 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { availableLocales, detectLocale, t, type Locale } from "./i18n";
+import {
+  availableLocales,
+  localeNativeName,
+  t,
+  type Locale,
+} from "./i18n";
 import {
   applyResolvedTheme,
   loadThemePreference,
@@ -227,11 +232,11 @@ async function ensureScanSaveRoot(override: string | null): Promise<string> {
 }
 
 function App() {
-  const [locale, setLocale] = useState<Locale>(detectLocale);
   const [themePref, setThemePref] = useState<ThemePreference>(loadThemePreference);
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(loadUiPrefs);
   const uiPrefsRef = useRef(uiPrefs);
   uiPrefsRef.current = uiPrefs;
+  const locale = uiPrefs.locale;
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [path, setPath] = useState("");
   /** Canonical path Save overwrites; null means Save must prompt (Save As). */
@@ -1731,10 +1736,9 @@ function App() {
       <header className="topbar">
         <div className="brand-block">
           <p className="brand">{t(locale, "appName")}</p>
-          <p className="tagline">{t(locale, "tagline")}</p>
         </div>
 
-        <div className="topbar-file">
+        <div className="topbar-group topbar-file" role="group" aria-label={t(locale, "open")}>
           <button type="button" disabled={busy} onClick={openDialog}>
             {t(locale, "open")}
           </button>
@@ -1745,91 +1749,103 @@ function App() {
           >
             {t(locale, "save")}
           </button>
-          <button type="button" disabled={busy || !path} onClick={doSaveAs}>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !path}
+            onClick={doSaveAs}
+          >
             {t(locale, "saveAs")}
           </button>
           <button
             type="button"
+            className="btn-secondary"
             disabled={busy || !path}
             onClick={reloadDoc}
           >
             {t(locale, "reload")}
           </button>
-          <p className="path-hint" title={pathLabel}>
-            {pathLabel}
-          </p>
         </div>
 
-        <div className="pager">
-          <button
-            type="button"
-            disabled={busy || !path || page <= 0}
-            onClick={() => goPage(page - 1)}
-          >
-            {t(locale, "prev")}
-          </button>
-          <span>
-            {t(locale, "page")} {pageCount ? page + 1 : 0} / {pageCount}
-          </span>
-          <button
-            type="button"
-            disabled={busy || !path || page + 1 >= pageCount}
-            onClick={() => goPage(page + 1)}
-          >
-            {t(locale, "next")}
-          </button>
-        </div>
+        <div className="topbar-group topbar-view">
+          <div className="pager" role="group" aria-label={t(locale, "page")}>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={busy || !path || page <= 0}
+              onClick={() => goPage(page - 1)}
+            >
+              {t(locale, "prev")}
+            </button>
+            <span className="page-indicator">
+              {pageCount ? page + 1 : 0} / {pageCount}
+            </span>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={busy || !path || page + 1 >= pageCount}
+              onClick={() => goPage(page + 1)}
+            >
+              {t(locale, "next")}
+            </button>
+          </div>
 
-        <div className="zoom-bar" role="group" aria-label={t(locale, "zoom")}>
-          <button
-            type="button"
-            disabled={!render || zoom <= ZOOM_MIN}
-            onClick={zoomOut}
-            title={`${t(locale, "zoomOut")} (Ctrl+-)`}
-          >
-            {t(locale, "zoomOut")}
-          </button>
-          <span className="zoom-pct" title={t(locale, "zoomHint")}>
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            disabled={!render || zoom >= ZOOM_MAX}
-            onClick={zoomIn}
-            title={`${t(locale, "zoomIn")} (Ctrl+=)`}
-          >
-            {t(locale, "zoomIn")}
-          </button>
-          <button
-            type="button"
-            disabled={!render}
-            onClick={zoomFitWidth}
-            title={t(locale, "zoomFitWidth")}
-          >
-            {t(locale, "zoomFitWidth")}
-          </button>
-          <button
-            type="button"
-            disabled={!render}
-            onClick={zoomFitPage}
-            title={t(locale, "zoomFitPage")}
-          >
-            {t(locale, "zoomFitPage")}
-          </button>
-          <button
-            type="button"
-            disabled={!render || zoom === 1}
-            onClick={zoomReset}
-            title={`${t(locale, "zoomReset")} (Ctrl+0)`}
-          >
-            {t(locale, "zoomReset")}
-          </button>
+          <div className="zoom-bar" role="group" aria-label={t(locale, "zoom")}>
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={!render || zoom <= ZOOM_MIN}
+              onClick={zoomOut}
+              title={`${t(locale, "zoomOut")} (Ctrl+-)`}
+            >
+              {t(locale, "zoomOut")}
+            </button>
+            <span className="zoom-pct" title={t(locale, "zoomHint")}>
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={!render || zoom >= ZOOM_MAX}
+              onClick={zoomIn}
+              title={`${t(locale, "zoomIn")} (Ctrl+=)`}
+            >
+              {t(locale, "zoomIn")}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={!render}
+              onClick={zoomFitWidth}
+              title={t(locale, "zoomFitWidth")}
+            >
+              {t(locale, "zoomFitWidth")}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={!render}
+              onClick={zoomFitPage}
+              title={t(locale, "zoomFitPage")}
+            >
+              {t(locale, "zoomFitPage")}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={!render || zoom === 1}
+              onClick={zoomReset}
+              title={`${t(locale, "zoomReset")} (Ctrl+0)`}
+            >
+              {t(locale, "zoomReset")}
+            </button>
+          </div>
         </div>
 
         <div className="settings" ref={settingsRef}>
           <button
             type="button"
-            className="settings-toggle"
+            className="settings-toggle btn-secondary"
             aria-expanded={settingsOpen}
             aria-haspopup="menu"
             onClick={() => setSettingsOpen((o) => !o)}
@@ -1842,11 +1858,16 @@ function App() {
                 {t(locale, "language")}
                 <select
                   value={locale}
-                  onChange={(e) => setLocale(e.target.value as Locale)}
+                  onChange={(e) =>
+                    setUiPrefs((p) => ({
+                      ...p,
+                      locale: e.target.value as Locale,
+                    }))
+                  }
                 >
                   {availableLocales().map((code) => (
                     <option key={code} value={code}>
-                      {code}
+                      {localeNativeName(code)}
                     </option>
                   ))}
                 </select>
@@ -2056,11 +2077,17 @@ function App() {
           <button type="button" disabled={busy || !path} onClick={doFind}>
             {t(locale, "find")}
           </button>
-          <button type="button" disabled={busy || !path} onClick={applyEdit}>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !path}
+            onClick={applyEdit}
+          >
             {t(locale, "applyEdit")}
           </button>
           <button
             type="button"
+            className="btn-secondary"
             disabled={busy || !selectedWords.length}
             onClick={() => copySelection().catch((err) => setStatus(String(err)))}
           >
@@ -2069,7 +2096,50 @@ function App() {
         </div>
 
         <div className="tool-group">
-          <span className="tool-label">{t(locale, "insert")}</span>
+          <span className="tool-label">{t(locale, "toolAnnotate")}</span>
+          <button type="button" disabled={busy || !path} onClick={doHighlight}>
+            {t(locale, "highlight")}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !path}
+            onClick={doNote}
+          >
+            {t(locale, "stickyNote")}
+          </button>
+          <label className="check tool-check">
+            <input
+              type="checkbox"
+              checked={drawMode}
+              onChange={(e) => {
+                setDrawMode(e.target.checked);
+                if (e.target.checked) setPlaceMode("none");
+              }}
+              disabled={!path}
+            />
+            {t(locale, "freehandMode")}
+          </label>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || stroke.length < 2}
+            onClick={commitFreehand}
+          >
+            {t(locale, "freehandCommit")}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!stroke.length}
+            onClick={() => setStroke([])}
+          >
+            {t(locale, "freehandClear")}
+          </button>
+        </div>
+
+        <div className="tool-group">
+          <span className="tool-label">{t(locale, "editText")}</span>
           <input
             className="tool-input"
             value={insertText}
@@ -2097,6 +2167,7 @@ function App() {
           </button>
           <button
             type="button"
+            className="btn-secondary"
             disabled={busy || !textBox}
             onClick={() => commitTextBox().catch((err) => setStatus(String(err)))}
           >
@@ -2104,6 +2175,7 @@ function App() {
           </button>
           <button
             type="button"
+            className="btn-secondary"
             disabled={busy || !editTarget}
             onClick={() => deleteTextBox().catch((err) => setStatus(String(err)))}
           >
@@ -2111,6 +2183,7 @@ function App() {
           </button>
           <button
             type="button"
+            className="btn-secondary"
             disabled={!textBox && !textDrag}
             onClick={() => {
               clearTextBoxUi();
@@ -2123,8 +2196,13 @@ function App() {
           >
             {t(locale, "insertTextCancel")}
           </button>
+        </div>
+
+        <div className="tool-group">
+          <span className="tool-label">{t(locale, "toolPages")}</span>
           <button
             type="button"
+            className="btn-secondary"
             disabled={busy || !path}
             onClick={pickInsertImage}
           >
@@ -2145,64 +2223,40 @@ function App() {
           </button>
           <button
             type="button"
+            className="btn-secondary"
             disabled={busy || !path}
             onClick={doInsertBlankPage}
           >
             {t(locale, "insertBlankPage")}
           </button>
-        </div>
-
-        <div className="tool-group">
-          <span className="tool-label">{t(locale, "editText")}</span>
-          <button type="button" disabled={busy || !path} onClick={doHighlight}>
-            {t(locale, "highlight")}
-          </button>
-          <button type="button" disabled={busy || !path} onClick={doNote}>
-            {t(locale, "stickyNote")}
-          </button>
-          <label className="check tool-check">
-            <input
-              type="checkbox"
-              checked={drawMode}
-              onChange={(e) => {
-                setDrawMode(e.target.checked);
-                if (e.target.checked) setPlaceMode("none");
-              }}
-              disabled={!path}
-            />
-            {t(locale, "freehandMode")}
-          </label>
           <button
             type="button"
-            disabled={busy || stroke.length < 2}
-            onClick={commitFreehand}
+            className="btn-secondary"
+            disabled={busy || !path}
+            onClick={doRotate}
           >
-            {t(locale, "freehandCommit")}
-          </button>
-          <button
-            type="button"
-            disabled={!stroke.length}
-            onClick={() => setStroke([])}
-          >
-            {t(locale, "freehandClear")}
-          </button>
-          <button type="button" disabled={busy || !path} onClick={doRotate}>
             {t(locale, "rotate")}
           </button>
           <button
             type="button"
+            className="btn-secondary"
             disabled={busy || !path || pageCount < 2}
             onClick={doDelete}
           >
             {t(locale, "deletePage")}
           </button>
-          <button type="button" disabled={busy || !path} onClick={doMerge}>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !path}
+            onClick={doMerge}
+          >
             {t(locale, "merge")}
           </button>
         </div>
 
         <div className="tool-group">
-          <span className="tool-label">{t(locale, "ocr")}</span>
+          <span className="tool-label">{t(locale, "toolCapture")}</span>
           <select
             className="tool-select"
             value={ocrLang}
@@ -2215,16 +2269,22 @@ function App() {
               </option>
             ))}
           </select>
-          <button type="button" disabled={busy || !path} onClick={doOcr}>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !path}
+            onClick={doOcr}
+          >
             {t(locale, "ocr")}
           </button>
-          <button type="button" disabled={busy} onClick={doImagesToPdf}>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy}
+            onClick={doImagesToPdf}
+          >
             {t(locale, "scan")}
           </button>
-        </div>
-
-        <div className="tool-group">
-          <span className="tool-label">{t(locale, "scanHardware")}</span>
           <button type="button" disabled={busy} onClick={openScanDialog}>
             {t(locale, "scanHardware")}
           </button>
@@ -2455,9 +2515,14 @@ function App() {
         </div>
       ) : null}
 
-      <p className="status" role="status">
-        <strong>{t(locale, "status")}:</strong> {status || "—"}
-      </p>
+      <div className="status-bar" role="status">
+        <p className="status">
+          <strong>{t(locale, "status")}:</strong> {status || "—"}
+        </p>
+        <p className="path-hint" title={pathLabel}>
+          {pathLabel}
+        </p>
+      </div>
 
       <main className="canvas-pane" ref={canvasPaneRef}>
         <div className="canvas-stage">
