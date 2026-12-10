@@ -10,13 +10,15 @@ Fast viewing, **real base-content text editing**, page organize, **images→PDF 
 
 ## Download
 
-**Current release:** [**v0.1.0**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.0) — Flatpak, Windows NSIS, and Linux AppImage in one place.
+**Current release:** [**v0.1.1**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.1) — Flatpak, Windows NSIS, and Linux AppImage.
+
+Previous: [v0.1.0](https://github.com/inzurgent/scriptura/releases/tag/v0.1.0).
 
 ### Flatpak (Bazzite / Linux)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/v0.1.0/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.1/org.scriptura.Scriptura.flatpak
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
 flatpak uninstall --user -y org.scriptura.Scriptura || true
 flatpak install --user --bundle ./org.scriptura.Scriptura.flatpak
@@ -27,7 +29,7 @@ Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatp
 
 ### Windows
 
-Download [`Scriptura_0.1.0_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.0/Scriptura_0.1.0_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
+Download [`Scriptura_0.1.1_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.1/Scriptura_0.1.1_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
 
 OCR needs Tesseract on `PATH` (optional). Hardware scanning is Linux-only for now — use Images→PDF. Details: [`packaging/windows/README.md`](./packaging/windows/README.md).
 
@@ -35,7 +37,7 @@ OCR needs Tesseract on `PATH` (optional). Hardware scanning is Linux-only for no
 
 ```bash
 curl -L -o Scriptura.AppImage \
-  https://github.com/inzurgent/scriptura/releases/download/v0.1.0/Scriptura_0.1.0_amd64.AppImage
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.1/Scriptura_0.1.1_amd64.AppImage
 chmod +x Scriptura.AppImage
 ./Scriptura.AppImage
 ```
@@ -57,6 +59,7 @@ MVP core in progress:
 - [x] Flatpak (GNOME 49) — installable `.flatpak` with Tesseract + SANE
 - [x] Windows packaging (NSIS via GitHub Actions; WIA still stub)
 - [x] Linux AppImage (Tauri via GitHub Actions)
+- [x] Default zoom on open (Fit width / Fit page / 100% / Custom %)
 
 ## Develop
 
