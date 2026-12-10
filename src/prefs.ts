@@ -9,7 +9,7 @@ export type UiPrefs = {
   /** UI language (en/de). */
   locale: Locale;
   defaultZoomMode: DefaultZoomMode;
-  /** Used when defaultZoomMode === "custom" (25–400). */
+  /** Used when defaultZoomMode === "custom" (1–400). */
   defaultZoomPercent: number;
   /** Hex accent for buttons; null/empty = theme default. */
   accentColor: string | null;
@@ -73,7 +73,7 @@ export function loadUiPrefs(): UiPrefs {
       locale: isLocale(parsed.locale) ? parsed.locale : detectLocale(),
       defaultZoomMode: zoomOk ? mode : defaultUiPrefs.defaultZoomMode,
       defaultZoomPercent:
-        Number.isFinite(pct) && pct >= 25 && pct <= 400
+        Number.isFinite(pct) && pct >= 1 && pct <= 400
           ? Math.round(pct)
           : defaultUiPrefs.defaultZoomPercent,
       accentColor: accent,

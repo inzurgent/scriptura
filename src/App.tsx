@@ -177,7 +177,8 @@ const FIXTURES = [
 const WORK_FALLBACK = "";
 const RENDER_DPI = 144;
 const PDF_SCALE = 72 / RENDER_DPI;
-const ZOOM_MIN = 0.25;
+/** Allow very small overview zoom (toolbar / Ctrl+wheel / Custom default). */
+const ZOOM_MIN = 0.01;
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 0.1;
 
@@ -1971,16 +1972,16 @@ function App() {
                   {t(locale, "prefZoomPercent")}
                   <input
                     type="number"
-                    min={25}
+                    min={1}
                     max={400}
-                    step={5}
+                    step={1}
                     value={uiPrefs.defaultZoomPercent}
                     onChange={(e) =>
                       setUiPrefs((p) => ({
                         ...p,
                         defaultZoomPercent: Math.min(
                           400,
-                          Math.max(25, Number(e.target.value) || 100),
+                          Math.max(1, Number(e.target.value) || 100),
                         ),
                       }))
                     }
