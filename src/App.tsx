@@ -245,9 +245,13 @@ function App() {
   const [page, setPage] = useState(0);
   const [pageCount, setPageCount] = useState(0);
   const [render, setRender] = useState<PageRender | null>(null);
+  const renderRef = useRef<PageRender | null>(null);
+  renderRef.current = render;
   /** Display zoom relative to the rendered bitmap (1 = 100%). */
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
+  /** Apply Settings default zoom after the next open/create refresh. */
+  const wantDefaultZoomRef = useRef(false);
   const [needle, setNeedle] = useState("literally what he thinks");
   const [replacement, setReplacement] = useState("exactly what he believes");
   const [findHits, setFindHits] = useState<SearchHit[]>([]);
@@ -533,23 +537,61 @@ function App() {
     });
   }
 
-  function applyDefaultZoom() {
+  /**
+   * Apply Settings → default zoom using refs so we are not stuck on a stale
+   * `render` closure after refresh. Returns false if fit modes need another try
+   * (page bitmap / pane not ready yet).
+   */
+  function applyDefaultZoom(): boolean {
     const prefs = uiPrefsRef.current;
+    const pane = canvasPaneRef.current;
+    const pageBmp = renderRef.current;
+    const pad = 40;
     switch (prefs.defaultZoomMode) {
-      case "fitWidth":
-        zoomFitWidth();
-        break;
-      case "fitPage":
-        zoomFitPage();
-        break;
+      case "fitWidth": {
+        if (!pane || !pageBmp || pageBmp.width <= 0 || pane.clientWidth <= pad) {
+          return false;
+        }
+        applyZoom((pane.clientWidth - pad) / pageBmp.width);
+        return true;
+      }
+      case "fitPage": {
+        if (
+          !pane ||
+          !pageBmp ||
+          pageBmp.width <= 0 ||
+          pageBmp.height <= 0 ||
+          pane.clientWidth <= pad ||
+          pane.clientHeight <= pad
+        ) {
+          return false;
+        }
+        const zw = (pane.clientWidth - pad) / pageBmp.width;
+        const zh = (pane.clientHeight - pad) / pageBmp.height;
+        applyZoom(Math.min(zw, zh));
+        return true;
+      }
       case "custom":
         applyZoom(clampZoom(prefs.defaultZoomPercent / 100));
-        break;
+        return true;
       case "100":
       default:
         applyZoom(1);
-        break;
+        return true;
     }
+  }
+
+  function scheduleDefaultZoom() {
+    if (!wantDefaultZoomRef.current) return;
+    const tryApply = (attemptsLeft: number) => {
+      if (!wantDefaultZoomRef.current) return;
+      if (applyDefaultZoom() || attemptsLeft <= 0) {
+        wantDefaultZoomRef.current = false;
+        return;
+      }
+      requestAnimationFrame(() => tryApply(attemptsLeft - 1));
+    };
+    requestAnimationFrame(() => tryApply(24));
   }
 
   async function openPath(docPath: string) {
@@ -561,12 +603,12 @@ function App() {
       setPath(docPath);
       setSaveTarget(docPath);
       setDirty(false);
+      wantDefaultZoomRef.current = true;
       await refresh(docPath, 0);
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => applyDefaultZoom());
-      });
+      scheduleDefaultZoom();
       setStatus(`${t(locale, "done")}: ${docPath}`);
     } catch (e) {
+      wantDefaultZoomRef.current = false;
       setStatus(String(e));
     } finally {
       setBusy(false);
@@ -677,6 +719,9 @@ function App() {
         setDirty(true);
       }
       await refresh(out, pageAfter ?? page);
+      if (wantDefaultZoomRef.current) {
+        scheduleDefaultZoom();
+      }
     });
     return ok ? out : undefined;
   }
@@ -1465,6 +1510,7 @@ function App() {
             `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-2.jpg`,
           ];
     if (!list.length) return;
+    wantDefaultZoomRef.current = true;
     await applyMutation(
       "images",
       async (out) => {
@@ -1516,6 +1562,10 @@ function App() {
           : autosave
             ? scanFileOut()
             : workOut("scan");
+      // New scan document (not Continue append) → honor default zoom.
+      if (!(opts.sessionPath && opts.sessionPath.trim())) {
+        wantDefaultZoomRef.current = true;
+      }
       return await applyMutation(
         "scan",
         async (out) => {
