@@ -2,19 +2,19 @@
 
 Tauri **AppImage** bundle for x86_64 Linux (portable alternative to Flatpak).
 
-Feature parity: shared UI with Flatpak / Windows on **[`v0.1.1`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.1)**.
+Feature parity: shared UI with Flatpak / Windows on **[`v0.1.2`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.2)**.
 
 ## Download
 
-**Current release:** [`v0.1.1`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.1)
+**Current release:** [`v0.1.2`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.2)
 
-Artifact: [`Scriptura_0.1.1_amd64.AppImage`](https://github.com/inzurgent/scriptura/releases/download/v0.1.1/Scriptura_0.1.1_amd64.AppImage)
+Artifact: [`Scriptura_0.1.2_amd64.AppImage`](https://github.com/inzurgent/scriptura/releases/download/v0.1.2/Scriptura_0.1.2_amd64.AppImage)
 
 ### Run
 
 ```bash
 curl -L -o Scriptura.AppImage \
-  https://github.com/inzurgent/scriptura/releases/download/v0.1.1/Scriptura_0.1.1_amd64.AppImage
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.2/Scriptura_0.1.2_amd64.AppImage
 chmod +x Scriptura.AppImage
 ./Scriptura.AppImage
 ```
@@ -35,8 +35,8 @@ On **Bazzite**, Flatpak remains the primary install; AppImage is for other distr
 GitHub Actions: [`.github/workflows/linux-appimage.yml`](../../.github/workflows/linux-appimage.yml)
 
 ```bash
-git tag v0.1.2
-git push origin v0.1.2
+git tag v0.1.3
+git push origin v0.1.3
 ```
 
 Local (Debian/Ubuntu-like):
