@@ -144,5 +144,7 @@
   "signDelete": "Delete",
   "signSaved": "Signature saved",
   "signPlaceHint": "Drag on the page to size the signature box.",
+  "signPlaceCancel": "Signature placement cancelled.",
+  "signEmptyPad": "Draw something on the pad before saving.",
   "signOpen": "Sign…"
 }

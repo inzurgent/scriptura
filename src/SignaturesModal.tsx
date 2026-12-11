@@ -33,6 +33,7 @@ export function SignaturesModal({
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [name, setName] = useState("");
   const [drawing, setDrawing] = useState(false);
+  const [hasInk, setHasInk] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
   const lastPt = useRef<{ x: number; y: number } | null>(null);
@@ -61,6 +62,7 @@ export function SignaturesModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    setHasInk(false);
     reload().catch(() => undefined);
     requestAnimationFrame(() => {
       const c = canvasRef.current;
@@ -81,6 +83,7 @@ export function SignaturesModal({
     const ctx = c.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, c.width, c.height);
+    setHasInk(false);
   }
 
   function canvasPos(e: React.PointerEvent<HTMLCanvasElement>) {
@@ -110,6 +113,7 @@ export function SignaturesModal({
       ctx.moveTo(prev.x, prev.y);
       ctx.lineTo(pt.x, pt.y);
       ctx.stroke();
+      setHasInk(true);
     }
     lastPt.current = pt;
   }
@@ -122,7 +126,10 @@ export function SignaturesModal({
 
   async function saveDrawn() {
     const c = canvasRef.current;
-    if (!c) return;
+    if (!c || !hasInk) {
+      onStatus(t(locale, "signEmptyPad"));
+      return;
+    }
     const label = name.trim() || t(locale, "signDefaultName");
     const dataUrl = c.toDataURL("image/png");
     try {
@@ -213,6 +220,7 @@ export function SignaturesModal({
             onPointerMove={onDrawMove}
             onPointerUp={onDrawUp}
             onPointerCancel={onDrawUp}
+            onPointerLeave={onDrawUp}
           />
           <div className="modal-actions sign-draw-actions">
             <button type="button" className="btn-secondary" onClick={clearCanvas}>
@@ -221,7 +229,11 @@ export function SignaturesModal({
             <button type="button" className="btn-secondary" onClick={importImage}>
               {t(locale, "signImport")}
             </button>
-            <button type="button" onClick={() => saveDrawn().catch(() => undefined)}>
+            <button
+              type="button"
+              disabled={!hasInk}
+              onClick={() => saveDrawn().catch(() => undefined)}
+            >
               {t(locale, "signSaveDrawn")}
             </button>
           </div>
