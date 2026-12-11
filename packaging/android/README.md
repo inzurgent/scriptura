@@ -61,22 +61,24 @@ npx tauri android build --debug --apk --target aarch64 --ci \
 
 Without these, `mupdf-sys` typically fails compile or link.
 
-## Spike / MVP status (2026-12-11)
+## MVP status (2026-12-11) — ready for sideload smoke
 
 | Check | Result |
 |-------|--------|
-| Shell APK (no MuPDF) | OK |
-| MuPDF / `mupdf` 0.8 aarch64 APK | OK |
-| SAF content-URI → cache → MuPDF + Save via SAF | In app (`src/docIo.ts` + `tauri-plugin-fs`) |
-| SANE / Flatpak / OCR gated on Android | Yes (Images → PDF remains) |
-| Signatures under app data | Yes (`SCRIPTURA_DATA_DIR` seeded on Android) |
-| Device / emulator smoke | **Not run** — no emulator package / AVD on this host |
+| MuPDF aarch64 debug APK | OK |
+| Open / render via SAF → cache | OK (`docIo.ts`) |
+| Save / Save As via SAF write-back | OK |
+| Reload rematerializes content:// | OK |
+| Signatures library (app data) draw/import/place | OK |
+| Annotate / text edit / page ops on work path | OK (same MuPDF commands) |
+| Images → PDF (gallery) | OK; prompts Save As |
+| SANE / OCR / desktop fixtures | Hidden / unavailable on Android |
+| Camera capture | Deferred |
+| Device / emulator smoke | **User** — no AVD on this host |
 
-Debug APK size is large (~280 MB unstripped).
+Debug APK is large (~280–290 MB unstripped).
 
-## Sideload (no emulator on this machine)
-
-This Bazzite worker has SDK platform-tools but **no** `emulator` package or AVDs. Smoke on a phone/tablet:
+## Sideload smoke checklist
 
 ```bash
 # USB debugging on, authorize the machine
@@ -86,22 +88,21 @@ adb install -r \
 adb shell am start -n org.scriptura.app/.MainActivity
 ```
 
+On device:
+
+1. **Open** a PDF from Downloads/Files (SAF) — page should render.
+2. Zoom / pan; try highlight or ink; **Save** / **Save As** back to Files.
+3. **Signatures** — draw or import, Place, drag a box on the page, Save.
+4. **Images → PDF** — pick gallery photos, then **Save As**.
+
 Optional local APK copy (gitignored): `packaging/android/.local/app-universal-debug.apk`.
-
-To add an emulator later:
-
-```bash
-sdkmanager "emulator" "system-images;android-35;google_apis;arm64-v8a"
-avdmanager create avd -n scriptura_api35 -k "system-images;android-35;google_apis;arm64-v8a"
-emulator -avd scriptura_api35 &
-```
 
 ## Desktop
 
 Do not source Android `LD`/`LDFLAGS` into desktop Tauri builds. Keep Linux/Windows packaging under `packaging/flatpak`, `packaging/appimage`, `packaging/windows`.
 
-## Next
+## Next (post-sideload)
 
-1. Sideload / AVD: open fixture PDF, render page, Save As via SAF.
-2. Touch UX polish; optional camera → PDF.
-3. Optional CI: `workflow_dispatch` debug APK artifact (not on every desktop release).
+1. Fix any device-only issues found in smoke.
+2. Optional camera → PDF; touch UX polish.
+3. Optional CI: `workflow_dispatch` debug APK artifact.

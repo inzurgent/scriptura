@@ -20,6 +20,8 @@ struct AppInfo {
     version: &'static str,
     license: &'static str,
     pdf_engine: bool,
+    /// OS name (`linux` / `windows` / `android` / …) for UI gating.
+    platform: &'static str,
     engines: Engines,
 }
 
@@ -157,6 +159,7 @@ fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         license: "AGPL-3.0-only",
         pdf_engine: cfg!(feature = "pdf-engine"),
+        platform: std::env::consts::OS,
         engines: Engines {
             pdf: "MuPDF (mupdf 0.8)",
             ocr: if cfg!(target_os = "android") {

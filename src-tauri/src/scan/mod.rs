@@ -1003,13 +1003,16 @@ pub fn ensure_writable_dir(path: &str) -> Result<PathBuf, ScanError> {
 fn ensure_writable_dir_path(dir: PathBuf) -> Result<PathBuf, ScanError> {
     std::fs::create_dir_all(&dir).map_err(|e| map_diskish(&dir, e))?;
     let dir = dir.canonicalize().unwrap_or(dir);
-    let s = dir.to_string_lossy();
-    if s == "/" || s == "/tmp" || s.starts_with("/tmp/") {
-        return Err(ScanError::Message(format!(
-            "refusing save directory under {s} — use a path on /var/home (e.g. Documents/scan)"
-        )));
+    #[cfg(not(target_os = "android"))]
+    {
+        let s = dir.to_string_lossy();
+        if s == "/" || s == "/tmp" || s.starts_with("/tmp/") {
+            return Err(ScanError::Message(format!(
+                "refusing save directory under {s} — use a path on /var/home (e.g. Documents/scan)"
+            )));
+        }
+        ensure_free_space(&dir, MIN_FREE_BYTES / 4)?;
     }
-    ensure_free_space(&dir, MIN_FREE_BYTES / 4)?;
     Ok(dir)
 }
 
