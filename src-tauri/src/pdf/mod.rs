@@ -643,13 +643,25 @@ mod engine {
         Ok(n)
     }
 
+    /// Load an image via Rust `fs::read` + MuPDF `from_bytes`.
+    /// Avoids MuPDF `from_file` / CString narrow paths (Windows `\` and non-ASCII).
+    fn image_from_path(path: &str) -> Result<Image, PdfError> {
+        let bytes = std::fs::read(path).map_err(|e| {
+            PdfError::Message(format!("read image {path}: {e}"))
+        })?;
+        if bytes.is_empty() {
+            return Err(PdfError::Message(format!("image file empty: {path}")));
+        }
+        Image::from_bytes(&bytes).map_err(map_err)
+    }
+
     pub fn images_to_pdf(images: &[String], out_path: &str) -> Result<u32, PdfError> {
         if images.is_empty() {
             return Err(PdfError::Message("no images".into()));
         }
         let mut doc = PdfDocument::new();
         for path in images {
-            let image = Image::from_file(path).map_err(map_err)?;
+            let image = image_from_path(path)?;
             let w = image.width() as f32;
             let h = image.height() as f32;
             let size = Size::new(w, h);
@@ -774,7 +786,7 @@ mod engine {
 
     pub fn insert_image(req: &InsertImageRequest) -> Result<(), PdfError> {
         let mut doc = PdfDocument::open(&req.path).map_err(map_err)?;
-        let image = Image::from_file(&req.image_path).map_err(map_err)?;
+        let image = image_from_path(&req.image_path)?;
         let iw = image.width() as f32;
         let ih = image.height() as f32;
         if iw <= 0.0 || ih <= 0.0 {

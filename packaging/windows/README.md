@@ -1,17 +1,17 @@
 # Scriptura for Windows
 
 App ID / product: **Scriptura** (`org.scriptura.app`)  
-Feature parity: shared UI with Linux builds on **[`v0.1.3`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.3)**.
+Feature parity: shared UI with Linux builds on **[`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4)**.
 
 ## Download
 
-**Current release:** [`v0.1.3`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.3)
+**Current release:** [`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4)
 
-Artifact: **NSIS installer** [`Scriptura_0.1.3_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.3/Scriptura_0.1.3_x64-setup.exe)
+Artifact: **NSIS installer** [`Scriptura_0.1.4_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.4/Scriptura_0.1.4_x64-setup.exe)
 
 ### Install
 
-1. Download the `-setup.exe` from the [v0.1.3](https://github.com/inzurgent/scriptura/releases/tag/v0.1.3) Assets.
+1. Download the `-setup.exe` from the [v0.1.4](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4) Assets.
 2. Run the installer (per-user or machine — NSIS offers both).
 3. Start **Scriptura** from the Start menu.
 

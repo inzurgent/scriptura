@@ -921,11 +921,19 @@ fn ensure_free_space(path: &Path, needed: u64) -> Result<(), ScanError> {
 
 /// Resolve a home directory that lives on the real user volume (/var/home on
 /// Bazzite), never the immutable composefs root.
+///
+/// Linux/Flatpak usually expose `HOME`. Windows NSIS launches typically do not —
+/// fall back to `dirs::home_dir()` (`USERPROFILE`) so work/cache dirs resolve.
 fn user_home_dir() -> Result<PathBuf, ScanError> {
     let raw = std::env::var_os("HOME")
+        .filter(|p| !p.is_empty())
         .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty())
-        .ok_or_else(|| ScanError::Message("HOME unset — cannot place scan cache on /var/home".into()))?;
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| {
+            ScanError::Message(
+                "HOME/USERPROFILE unset — cannot resolve home for cache/work dirs".into(),
+            )
+        })?;
     // Prefer canonical path so Flatpak `/home/…` resolves to `/var/home/…`.
     let home = raw.canonicalize().unwrap_or(raw);
     let s = home.to_string_lossy();
@@ -952,6 +960,9 @@ pub fn scan_cache_root() -> Result<PathBuf, ScanError> {
                 .join("scan");
             return Ok(root);
         }
+    }
+    if let Some(cache) = dirs::cache_dir() {
+        return Ok(cache.join("scriptura").join("scan"));
     }
     Ok(user_home_dir()?.join(".cache").join("scriptura").join("scan"))
 }
@@ -1062,6 +1073,10 @@ pub fn cleanup_work_scan_leftovers(keep: Option<&Path>) -> Result<u32, ScanError
 }
 
 /// Mutable work PDFs (edits / OCR scratch) — same volume as scan temps.
+///
+/// Prefer XDG_CACHE_HOME when sane; else `dirs::cache_dir()` (Windows:
+/// `%LOCALAPPDATA%`, Linux: `~/.cache`) so place/insert mutations work without
+/// a Unix `HOME` env var.
 pub fn app_work_dir() -> Result<PathBuf, ScanError> {
     let dir = if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|p| !p.is_empty()) {
         let p = PathBuf::from(xdg);
@@ -1069,14 +1084,21 @@ pub fn app_work_dir() -> Result<PathBuf, ScanError> {
         if s != "/tmp" && !s.starts_with("/tmp/") && s != "/" {
             p.join("scriptura").join("work")
         } else {
-            user_home_dir()?.join(".cache").join("scriptura").join("work")
+            platform_cache_work_dir()?
         }
     } else {
-        user_home_dir()?.join(".cache").join("scriptura").join("work")
+        platform_cache_work_dir()?
     };
     std::fs::create_dir_all(&dir).map_err(|e| map_diskish(&dir, e))?;
     ensure_free_space(&dir, MIN_FREE_BYTES / 2)?;
     Ok(dir)
+}
+
+fn platform_cache_work_dir() -> Result<PathBuf, ScanError> {
+    if let Some(cache) = dirs::cache_dir() {
+        return Ok(cache.join("scriptura").join("work"));
+    }
+    Ok(user_home_dir()?.join(".cache").join("scriptura").join("work"))
 }
 
 fn redirect_process_tmpdir(cache_root: &Path) {

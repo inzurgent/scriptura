@@ -68,7 +68,18 @@ fn read_index(dir: &Path) -> Result<Vec<SignatureInfo>, SignatureError> {
 fn write_index(dir: &Path, list: &[SignatureInfo]) -> Result<(), SignatureError> {
     let raw = serde_json::to_string_pretty(list)
         .map_err(|e| SignatureError::Message(e.to_string()))?;
-    fs::write(index_path(dir), raw).map_err(|e| map_io("write signature index", e))
+    let path = index_path(dir);
+    // Atomic-ish commit: write temp then rename (replace). Avoids torn index.json.
+    let tmp = dir.join(format!("index.{}.tmp", std::process::id()));
+    fs::write(&tmp, &raw).map_err(|e| map_io("write signature index tmp", e))?;
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| map_io("replace signature index", e))?;
+    }
+    fs::rename(&tmp, &path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        map_io("commit signature index", e)
+    })?;
+    Ok(())
 }
 
 fn now_ms() -> u64 {
@@ -104,21 +115,22 @@ pub fn list_signatures() -> Result<Vec<SignatureInfo>, SignatureError> {
     Ok(list)
 }
 
-/// Save a PNG (base64, optional data-URL prefix) into the library.
+/// Save a PNG/JPEG (base64, optional data-URL prefix) into the library.
 pub fn save_png(name: String, png_base64: String) -> Result<SignatureInfo, SignatureError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(SignatureError::Message("signature name required".into()));
     }
-    let b64 = png_base64
-        .trim()
-        .strip_prefix("data:image/png;base64,")
-        .or_else(|| {
-            png_base64
-                .trim()
-                .strip_prefix("data:image/jpeg;base64,")
-        })
-        .unwrap_or(png_base64.trim());
+    let trimmed = png_base64.trim();
+    let (ext, b64) = if let Some(rest) = trimmed.strip_prefix("data:image/png;base64,") {
+        ("png", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("data:image/jpeg;base64,") {
+        ("jpg", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("data:image/jpg;base64,") {
+        ("jpg", rest)
+    } else {
+        ("png", trimmed)
+    };
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
     let bytes = B64
         .decode(b64.as_bytes())
@@ -128,12 +140,12 @@ pub fn save_png(name: String, png_base64: String) -> Result<SignatureInfo, Signa
     }
     let dir = signatures_dir()?;
     let id = format!("{}-{}", now_ms(), slug_name(name));
-    let file = dir.join(format!("{id}.png"));
-    fs::write(&file, &bytes).map_err(|e| map_io("write signature png", e))?;
+    let file = dir.join(format!("{id}.{ext}"));
+    fs::write(&file, &bytes).map_err(|e| map_io("write signature image", e))?;
     let info = SignatureInfo {
         id: id.clone(),
         name: name.to_string(),
-        path: file.display().to_string(),
+        path: file.to_string_lossy().into_owned(),
         created_at: now_ms(),
     };
     let mut list = read_index(&dir)?;
@@ -175,7 +187,7 @@ pub fn import_image(name: String, source_path: String) -> Result<SignatureInfo, 
     let info = SignatureInfo {
         id: id.clone(),
         name: name.to_string(),
-        path: dest.display().to_string(),
+        path: dest.to_string_lossy().into_owned(),
         created_at: now_ms(),
     };
     let mut list = read_index(&dir)?;
@@ -200,15 +212,30 @@ pub fn delete_signature(id: String) -> Result<(), SignatureError> {
     Ok(())
 }
 
+/// Strip Windows verbatim `\\?\` / `\\?\UNC\` prefixes so path prefix checks work.
+fn strip_verbatim_prefix(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p.to_path_buf()
+    }
+}
+
 /// Data-URL for a library file (must live under the signatures directory).
 pub fn read_data_url(path: String) -> Result<String, SignatureError> {
-    let dir = signatures_dir()?
-        .canonicalize()
-        .map_err(|e| map_io("canonicalize signatures dir", e))?;
+    let dir = strip_verbatim_prefix(
+        &signatures_dir()?
+            .canonicalize()
+            .map_err(|e| map_io("canonicalize signatures dir", e))?,
+    );
     let p = PathBuf::from(path.trim());
-    let canon = p
-        .canonicalize()
-        .map_err(|e| map_io("canonicalize signature file", e))?;
+    let canon = strip_verbatim_prefix(
+        &p.canonicalize()
+            .map_err(|e| map_io("canonicalize signature file", e))?,
+    );
     if !canon.starts_with(&dir) {
         return Err(SignatureError::Message(
             "refusing to read file outside signatures directory".into(),

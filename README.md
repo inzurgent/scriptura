@@ -10,15 +10,15 @@ Fast viewing, **real base-content text editing**, page organize, **images→PDF 
 
 ## Download
 
-**Current release:** [**v0.1.3**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.3) — Flatpak, Windows NSIS, and Linux AppImage.
+**Current release:** [**v0.1.4**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4) — Flatpak, Windows NSIS, and Linux AppImage.
 
-Previous: [v0.1.2](https://github.com/inzurgent/scriptura/releases/tag/v0.1.2).
+Previous: [v0.1.3](https://github.com/inzurgent/scriptura/releases/tag/v0.1.3).
 
 ### Flatpak (Bazzite / Linux)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/v0.1.3/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.4/org.scriptura.Scriptura.flatpak
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
 flatpak uninstall --user -y org.scriptura.Scriptura || true
 flatpak install --user --bundle ./org.scriptura.Scriptura.flatpak
@@ -29,7 +29,7 @@ Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatp
 
 ### Windows
 
-Download [`Scriptura_0.1.3_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.3/Scriptura_0.1.3_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
+Download [`Scriptura_0.1.4_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.4/Scriptura_0.1.4_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
 
 OCR needs Tesseract on `PATH` (optional). Hardware scanning is Linux-only for now — use Images→PDF. Details: [`packaging/windows/README.md`](./packaging/windows/README.md).
 
@@ -37,7 +37,7 @@ OCR needs Tesseract on `PATH` (optional). Hardware scanning is Linux-only for no
 
 ```bash
 curl -L -o Scriptura.AppImage \
-  https://github.com/inzurgent/scriptura/releases/download/v0.1.3/Scriptura_0.1.3_amd64.AppImage
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.4/Scriptura_0.1.4_amd64.AppImage
 chmod +x Scriptura.AppImage
 ./Scriptura.AppImage
 ```

@@ -1,6 +1,6 @@
 [package]
 name = "scriptura"
-version = "0.1.3"
+version = "0.1.4"
 description = "Scriptura — AGPL open-source PDF editor (Linux Flatpak + Windows)"
 authors = ["Scriptura contributors"]
 edition = "2021"
