@@ -177,7 +177,7 @@ const FIXTURES = [
   { label: "7 · Pages A", path: `${FIXTURE_ROOT}/07-page-ops/pages-a.pdf` },
 ];
 
-/** Replaced at startup via app_work_dir → ~/.cache/scriptura/work on /var/home. */
+/** Replaced at startup via app_work_dir → cache/scriptura/work (XDG or %LOCALAPPDATA%). */
 const WORK_FALLBACK = "";
 const RENDER_DPI = 144;
 const PDF_SCALE = 72 / RENDER_DPI;
@@ -189,6 +189,53 @@ const ZOOM_STEP = 0.1;
 function clampZoom(z: number): number {
   const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
   return Math.round(clamped * 100) / 100;
+}
+
+/** Join path segments with `\` on Windows drive/UNC roots, else `/`. */
+function joinFsPath(...parts: string[]): string {
+  const cleaned = parts
+    .map((p, i) => {
+      const s = String(p ?? "").trim();
+      if (!s) return "";
+      if (i === 0) return s.replace(/[/\\]+$/, "");
+      return s.replace(/^[/\\]+|[/\\]+$/g, "");
+    })
+    .filter(Boolean);
+  if (!cleaned.length) return "";
+  const root = cleaned[0];
+  const win =
+    /^[A-Za-z]:[\\/]/.test(root) ||
+    /^[A-Za-z]:$/.test(root) ||
+    root.startsWith("\\\\");
+  const sep = win ? "\\" : "/";
+  return cleaned.join(sep);
+}
+
+/** Normalize dialog / DnD path: unwrap string|string[], strip file://, fix /C:/… */
+function normalizeDialogPath(
+  selected: string | string[] | null,
+): string | null {
+  const raw = Array.isArray(selected)
+    ? selected.find((s) => typeof s === "string" && s.trim())
+    : typeof selected === "string"
+      ? selected
+      : null;
+  if (!raw) return null;
+  let s = raw.trim();
+  if (/^file:/i.test(s)) {
+    try {
+      // file:///C:/Users/… or file:///home/… or file://localhost/…
+      s = decodeURIComponent(
+        s
+          .replace(/^file:\/\/\/?/i, "")
+          .replace(/^localhost[/\\]?/i, ""),
+      );
+    } catch {
+      s = s.replace(/^file:\/\/\/?/i, "");
+    }
+  }
+  if (/^\/[A-Za-z]:[\\/]/.test(s)) s = s.slice(1);
+  return s || null;
 }
 
 const OCR_LANG_OPTIONS = [
@@ -205,9 +252,9 @@ function workOut(label: string): string {
   workSeq += 1;
   const root = workRoot || WORK_FALLBACK;
   if (!root) {
-    throw new Error("Work directory not ready — reopen Scan in a moment");
+    throw new Error("Work directory not ready — reopen the app in a moment");
   }
-  return `${root}/${label}-${Date.now()}-${workSeq}.pdf`;
+  return joinFsPath(root, `${label}-${Date.now()}-${workSeq}.pdf`);
 }
 
 /** Same filename theme as workOut("scan"), but under Documents/scan. */
@@ -217,11 +264,12 @@ function scanFileOut(): string {
   if (!root) {
     throw new Error("Scan save directory not ready");
   }
-  return `${root}/scan-${Date.now()}-${workSeq}.pdf`;
+  return joinFsPath(root, `scan-${Date.now()}-${workSeq}.pdf`);
 }
 
 async function ensureWorkRoot(): Promise<void> {
-  if (workRoot && !workRoot.startsWith("/tmp")) return;
+  // Reject empty / accidental /tmp fallback; Windows work roots are drive paths.
+  if (workRoot && workRoot !== "/tmp" && !workRoot.startsWith("/tmp/")) return;
   workRoot = await invoke<string>("app_work_dir");
 }
 
@@ -368,7 +416,9 @@ function App() {
       .then((dir) => {
         workRoot = dir;
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        setStatus(`Work directory unavailable: ${String(err)}`);
+      });
     // Drop leftover work/scan-*.pdf and scan job dirs from prior sessions.
     invoke<number>("cleanup_work_scan_leftovers", { keepPath: null }).catch(
       () => undefined,
@@ -680,9 +730,10 @@ function App() {
       multiple: false,
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
-    if (typeof selected === "string" && selected) {
+    const picked = normalizeDialogPath(selected);
+    if (picked) {
       setDirty(false);
-      await openPath(selected);
+      await openPath(picked);
       return;
     }
     dirtyRef.current = wasDirty;
@@ -726,6 +777,15 @@ function App() {
   ): Promise<string | undefined> {
     if (!path && !opts?.clearSaveTarget && !opts?.outPath && !opts?.bindSaveTarget) {
       return undefined;
+    }
+    // Windows: app_work_dir may have failed at startup (HOME unset); retry here.
+    if (!opts?.outPath) {
+      try {
+        await ensureWorkRoot();
+      } catch (err) {
+        setStatus(String(err));
+        return undefined;
+      }
     }
     const out = opts?.outPath ?? workOut(label);
     const ok = await withWork(label, async () => {
@@ -1412,8 +1472,9 @@ function App() {
       multiple: false,
       filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
     });
-    if (typeof selected === "string" && selected) {
-      setInsertImagePath(selected);
+    const picked = normalizeDialogPath(selected);
+    if (picked) {
+      setInsertImagePath(picked);
       setDrawMode(false);
       setPlaceMode("image");
       clearTextBoxUi();
@@ -1613,14 +1674,18 @@ function App() {
       multiple: true,
       filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
     });
-    const list = Array.isArray(images)
-      ? images
-      : typeof images === "string"
-        ? [images]
-        : [
-            `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-1.png`,
-            `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-2.jpg`,
-          ];
+    const list = (
+      Array.isArray(images)
+        ? images
+        : typeof images === "string"
+          ? [images]
+          : [
+              `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-1.png`,
+              `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-2.jpg`,
+            ]
+    )
+      .map((p) => normalizeDialogPath(p) ?? p)
+      .filter(Boolean);
     if (!list.length) return;
     wantDefaultZoomRef.current = true;
     await applyMutation(
@@ -1817,9 +1882,8 @@ function App() {
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
     const second =
-      typeof other === "string"
-        ? other
-        : `${FIXTURE_ROOT}/07-page-ops/pages-b.pdf`;
+      normalizeDialogPath(other) ??
+      `${FIXTURE_ROOT}/07-page-ops/pages-b.pdf`;
     await applyMutation(
       "merge",
       async (out) => {

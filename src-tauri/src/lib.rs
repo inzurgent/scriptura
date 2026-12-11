@@ -63,13 +63,17 @@ fn percent_decode_path(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Turn a DnD payload (`/path`, `file:///path`, percent-encoded) into a local path.
-fn normalize_dropped_path(raw: &str) -> Result<String, String> {
+/// Turn a dialog / DnD / pasted payload into a local filesystem path.
+///
+/// Handles plain paths, `file://` / `FILE://` URIs (Linux + Windows
+/// `file:///C:/…`), percent-encoding, and a leading slash before a drive letter
+/// (`/C:/Users/…` → `C:/Users/…`).
+fn normalize_fs_path(raw: &str) -> Result<String, String> {
     let s = raw.trim();
     if s.is_empty() {
-        return Err("empty drop path".into());
+        return Err("empty path".into());
     }
-    let path = if let Some(rest) = s
+    let mut path = if let Some(rest) = s
         .strip_prefix("file://")
         .or_else(|| s.strip_prefix("FILE://"))
     {
@@ -80,7 +84,7 @@ fn normalize_dropped_path(raw: &str) -> Result<String, String> {
         if rest.starts_with('/') {
             percent_decode_path(rest)
         } else if let Some(slash) = rest.find('/') {
-            // file://hostname/path → /path
+            // file://hostname/path → /path  (or file://server/C:/… → /C:/…)
             percent_decode_path(&rest[slash..])
         } else {
             return Err(format!("unsupported file URI: {s}"));
@@ -88,6 +92,22 @@ fn normalize_dropped_path(raw: &str) -> Result<String, String> {
     } else {
         percent_decode_path(s)
     };
+    // Windows: file:///C:/Users/… decodes to /C:/Users/… — drop the extra slash.
+    if path.len() >= 3 {
+        let bytes = path.as_bytes();
+        if bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            path = path[1..].to_string();
+        }
+    }
+    Ok(path)
+}
+
+/// Turn a DnD PDF payload into a local path (must end in `.pdf`).
+fn normalize_dropped_path(raw: &str) -> Result<String, String> {
+    let path = normalize_fs_path(raw)?;
     if !path.to_ascii_lowercase().ends_with(".pdf") {
         return Err(format!("not a PDF: {path}"));
     }
@@ -236,7 +256,10 @@ fn pdf_insert_text(req: InsertTextRequest) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn pdf_insert_image(req: InsertImageRequest) -> Result<(), String> {
+fn pdf_insert_image(mut req: InsertImageRequest) -> Result<(), String> {
+    req.image_path = normalize_fs_path(&req.image_path)?;
+    req.path = normalize_fs_path(&req.path)?;
+    req.out_path = normalize_fs_path(&req.out_path)?;
     pdf::insert_image(&req).map_err(err_str)
 }
 
@@ -297,21 +320,22 @@ fn scan_cancel() {
 #[tauri::command]
 fn app_work_dir() -> Result<String, String> {
     scan::app_work_dir()
-        .map(|p| p.display().to_string())
+        .map(|p| p.to_string_lossy().into_owned())
         .map_err(err_str)
 }
 
 #[tauri::command]
 fn documents_scan_dir() -> Result<String, String> {
     scan::documents_scan_dir()
-        .map(|p| p.display().to_string())
+        .map(|p| p.to_string_lossy().into_owned())
         .map_err(err_str)
 }
 
 #[tauri::command]
 fn ensure_writable_dir(path: String) -> Result<String, String> {
+    let path = normalize_fs_path(&path)?;
     scan::ensure_writable_dir(&path)
-        .map(|p| p.display().to_string())
+        .map(|p| p.to_string_lossy().into_owned())
         .map_err(err_str)
 }
 
@@ -328,7 +352,7 @@ fn cleanup_work_scan_leftovers(keep_path: Option<String>) -> Result<u32, String>
 #[tauri::command]
 fn signatures_dir() -> Result<String, String> {
     signatures::signatures_dir()
-        .map(|p| p.display().to_string())
+        .map(|p| p.to_string_lossy().into_owned())
         .map_err(err_str)
 }
 
@@ -344,6 +368,7 @@ fn signature_save_png(name: String, png_base64: String) -> Result<SignatureInfo,
 
 #[tauri::command]
 fn signature_import(name: String, source_path: String) -> Result<SignatureInfo, String> {
+    let source_path = normalize_fs_path(&source_path)?;
     signatures::import_image(name, source_path).map_err(err_str)
 }
 
@@ -413,7 +438,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod drop_path_tests {
-    use super::normalize_dropped_path;
+    use super::{normalize_dropped_path, normalize_fs_path};
 
     #[test]
     fn accepts_plain_pdf_path() {
@@ -436,6 +461,26 @@ mod drop_path_tests {
         assert_eq!(
             normalize_dropped_path("file://localhost/tmp/x.PDF").unwrap(),
             "/tmp/x.PDF"
+        );
+    }
+
+    #[test]
+    fn accepts_windows_file_uri() {
+        assert_eq!(
+            normalize_fs_path("file:///C:/Users/me/sig.png").unwrap(),
+            "C:/Users/me/sig.png"
+        );
+        assert_eq!(
+            normalize_dropped_path("file:///D:/Docs/a%20b.pdf").unwrap(),
+            "D:/Docs/a b.pdf"
+        );
+    }
+
+    #[test]
+    fn accepts_windows_backslash_path() {
+        assert_eq!(
+            normalize_fs_path(r"C:\Users\me\sig.png").unwrap(),
+            r"C:\Users\me\sig.png"
         );
     }
 

@@ -212,15 +212,30 @@ pub fn delete_signature(id: String) -> Result<(), SignatureError> {
     Ok(())
 }
 
+/// Strip Windows verbatim `\\?\` / `\\?\UNC\` prefixes so path prefix checks work.
+fn strip_verbatim_prefix(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p.to_path_buf()
+    }
+}
+
 /// Data-URL for a library file (must live under the signatures directory).
 pub fn read_data_url(path: String) -> Result<String, SignatureError> {
-    let dir = signatures_dir()?
-        .canonicalize()
-        .map_err(|e| map_io("canonicalize signatures dir", e))?;
+    let dir = strip_verbatim_prefix(
+        &signatures_dir()?
+            .canonicalize()
+            .map_err(|e| map_io("canonicalize signatures dir", e))?,
+    );
     let p = PathBuf::from(path.trim());
-    let canon = p
-        .canonicalize()
-        .map_err(|e| map_io("canonicalize signature file", e))?;
+    let canon = strip_verbatim_prefix(
+        &p.canonicalize()
+            .map_err(|e| map_io("canonicalize signature file", e))?,
+    );
     if !canon.starts_with(&dir) {
         return Err(SignatureError::Message(
             "refusing to read file outside signatures directory".into(),

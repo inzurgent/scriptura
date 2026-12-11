@@ -2,19 +2,19 @@
 
 Tauri **AppImage** bundle for x86_64 Linux (portable alternative to Flatpak).
 
-Feature parity: shared UI with Flatpak / Windows on **[`v0.1.3`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.3)**.
+Feature parity: shared UI with Flatpak / Windows on **[`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4)**.
 
 ## Download
 
-**Current release:** [`v0.1.3`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.3)
+**Current release:** [`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4)
 
-Artifact: [`Scriptura_0.1.3_amd64.AppImage`](https://github.com/inzurgent/scriptura/releases/download/v0.1.3/Scriptura_0.1.3_amd64.AppImage)
+Artifact: [`Scriptura_0.1.4_amd64.AppImage`](https://github.com/inzurgent/scriptura/releases/download/v0.1.4/Scriptura_0.1.4_amd64.AppImage)
 
 ### Run
 
 ```bash
 curl -L -o Scriptura.AppImage \
-  https://github.com/inzurgent/scriptura/releases/download/v0.1.3/Scriptura_0.1.3_amd64.AppImage
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.4/Scriptura_0.1.4_amd64.AppImage
 chmod +x Scriptura.AppImage
 ./Scriptura.AppImage
 ```

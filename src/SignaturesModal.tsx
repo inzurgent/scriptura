@@ -146,20 +146,46 @@ export function SignaturesModal({
     }
   }
 
+  function normalizePickedPath(
+    selected: string | string[] | null,
+  ): string | null {
+    const raw = Array.isArray(selected)
+      ? selected.find((s) => typeof s === "string" && s.trim())
+      : typeof selected === "string"
+        ? selected
+        : null;
+    if (!raw) return null;
+    let s = raw.trim();
+    if (/^file:/i.test(s)) {
+      try {
+        s = decodeURIComponent(
+          s
+            .replace(/^file:\/\/\/?/i, "")
+            .replace(/^localhost[/\\]?/i, ""),
+        );
+      } catch {
+        s = s.replace(/^file:\/\/\/?/i, "");
+      }
+    }
+    if (/^\/[A-Za-z]:[\\/]/.test(s)) s = s.slice(1);
+    return s || null;
+  }
+
   async function importImage() {
     const selected = await open({
       multiple: false,
       filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
     });
-    if (typeof selected !== "string" || !selected) return;
+    const picked = normalizePickedPath(selected);
+    if (!picked) return;
     const label =
       name.trim() ||
-      selected.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ||
+      picked.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ||
       t(locale, "signDefaultName");
     try {
       const info = await invoke<SignatureInfo>("signature_import", {
         name: label,
-        sourcePath: selected,
+        sourcePath: picked,
       });
       setName("");
       await reload();
