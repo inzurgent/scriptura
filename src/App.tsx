@@ -4,6 +4,13 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import {
+  exportWorkingCopy,
+  isUriPath,
+  materializeForEdit,
+  materializeImages,
+  needsUriExport,
+} from "./docIo";
+import {
   availableLocales,
   localeNativeName,
   t,
@@ -524,6 +531,14 @@ function App() {
   }
 
   async function openScanDialog() {
+    if (hardwareScanUnavailable()) {
+      setStatus(
+        scanBackend?.platform === "android"
+          ? t(locale, "scanUnavailableAndroid")
+          : t(locale, "scanUnavailableWindows"),
+      );
+      return;
+    }
     setScanDialogOpen(true);
     await refreshScanners();
   }
@@ -620,14 +635,17 @@ function App() {
     setBusy(true);
     setStatus(t(locale, "working"));
     try {
+      // Android SAF returns content:// — copy into app cache for MuPDF.
+      const workPath = await materializeForEdit(docPath);
       await invoke("ocr_ensure_packs").catch(() => undefined);
-      setPath(docPath);
-      setSaveTarget(docPath);
+      setPath(workPath);
+      // Keep original URI/path as Save target when it came from a picker/URI.
+      setSaveTarget(isUriPath(docPath) ? docPath : workPath);
       setDirty(false);
       wantDefaultZoomRef.current = true;
-      await refresh(docPath, 0);
+      await refresh(workPath, 0);
       scheduleDefaultZoom();
-      setStatus(`${t(locale, "done")}: ${docPath}`);
+      setStatus(`${t(locale, "done")}: ${workPath}`);
     } catch (e) {
       wantDefaultZoomRef.current = false;
       setStatus(String(e));
@@ -658,14 +676,26 @@ function App() {
     setBusy(true);
     setStatus(t(locale, "working"));
     try {
-      // Flatpak: host file:// paths need resolve (URI decode + sandbox check).
-      const resolved = await invoke<string>("resolve_dropped_path", { path: pdf });
-      await openPathRef.current(resolved);
+      if (isUriPath(pdf) || scanBackend?.platform === "android") {
+        // Android / URI drops: materialize via SAF/fs plugin inside openPath.
+        await openPathRef.current(pdf);
+      } else {
+        // Flatpak: host file:// paths need resolve (URI decode + sandbox check).
+        const resolved = await invoke<string>("resolve_dropped_path", {
+          path: pdf,
+        });
+        await openPathRef.current(resolved);
+      }
     } catch (e) {
       setStatus(String(e));
     } finally {
       setBusy(false);
     }
+  }
+
+  function hardwareScanUnavailable(): boolean {
+    const p = scanBackend?.platform;
+    return p === "windows" || p === "android" || scanBackend?.backend === "none";
   }
 
   async function openDialog() {
@@ -749,8 +779,18 @@ function App() {
 
   async function doSave() {
     if (!path) return;
-    if (!saveTarget) {
-      await doSaveAs();
+    if (!saveTarget || needsUriExport(saveTarget)) {
+      // content:// Save target: always use Save As / write-back via SAF.
+      if (!saveTarget) {
+        await doSaveAs();
+        return;
+      }
+      await withWork("save", async () => {
+        await exportWorkingCopy(path, saveTarget);
+        setDirty(false);
+        await refresh(path, page);
+        setStatus(t(locale, "savedStatus"));
+      });
       return;
     }
     await withWork("save", async () => {
@@ -765,16 +805,24 @@ function App() {
   async function doSaveAs() {
     if (!path) return;
     const suggested =
-      saveTarget ||
-      (path.endsWith(".pdf") ? path : `${workRoot || "document"}/document.pdf`);
+      saveTarget && !isUriPath(saveTarget)
+        ? saveTarget
+        : path.endsWith(".pdf") && !isUriPath(path)
+          ? path
+          : `${workRoot || "document"}/document.pdf`;
     const dest = await saveAsDialog(suggested);
     if (!dest) return;
     await withWork("save-as", async () => {
-      await invoke("fs_copy", { from: path, to: dest });
+      await exportWorkingCopy(path, dest);
       setSaveTarget(dest);
-      setPath(dest);
+      if (!isUriPath(dest)) {
+        setPath(dest);
+        await refresh(dest, page);
+      } else {
+        // Stay on cache working copy; Save target is the SAF URI.
+        await refresh(path, page);
+      }
       setDirty(false);
-      await refresh(dest, page);
       setStatus(`${t(locale, "savedStatus")}: ${dest}`);
     });
   }
@@ -1392,7 +1440,8 @@ function App() {
       filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
     });
     if (typeof selected === "string" && selected) {
-      setInsertImagePath(selected);
+      const [local] = await materializeImages([selected]);
+      setInsertImagePath(local ?? selected);
       setDrawMode(false);
       setPlaceMode("image");
       clearTextBoxUi();
@@ -1557,6 +1606,10 @@ function App() {
 
   async function doOcr() {
     if (!path) return;
+    if (scanBackend?.platform === "android") {
+      setStatus(t(locale, "ocrUnavailableAndroid"));
+      return;
+    }
     await applyMutation(
       "ocr",
       async (out) => {
@@ -1590,10 +1643,14 @@ function App() {
           ];
     if (!list.length) return;
     wantDefaultZoomRef.current = true;
+    const localImages = await materializeImages(list);
     await applyMutation(
       "images",
       async (out) => {
-        await invoke("pdf_images_to_pdf", { images: list, outPath: out });
+        await invoke("pdf_images_to_pdf", {
+          images: localImages,
+          outPath: out,
+        });
       },
       0,
       { clearSaveTarget: true },
@@ -1749,8 +1806,12 @@ function App() {
   }
 
   async function doHardwareScan() {
-    if (scanBackend?.platform === "windows") {
-      setStatus(t(locale, "scanUnavailableWindows"));
+    if (hardwareScanUnavailable()) {
+      setStatus(
+        scanBackend?.platform === "android"
+          ? t(locale, "scanUnavailableAndroid")
+          : t(locale, "scanUnavailableWindows"),
+      );
       return;
     }
     if (!scanDeviceId) {
@@ -1783,10 +1844,11 @@ function App() {
       multiple: false,
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
-    const second =
+    const secondRaw =
       typeof other === "string"
         ? other
         : `${FIXTURE_ROOT}/07-page-ops/pages-b.pdf`;
+    const second = await materializeForEdit(secondRaw);
     await applyMutation(
       "merge",
       async (out) => {
@@ -2407,26 +2469,30 @@ function App() {
 
         <div className="tool-group">
           <span className="tool-label">{t(locale, "toolCapture")}</span>
-          <select
-            className="tool-select"
-            value={ocrLang}
-            onChange={(e) => setOcrLang(e.target.value)}
-            aria-label={t(locale, "ocrLang")}
-          >
-            {OCR_LANG_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={busy || !path}
-            onClick={doOcr}
-          >
-            {t(locale, "ocr")}
-          </button>
+          {scanBackend?.platform !== "android" ? (
+            <>
+              <select
+                className="tool-select"
+                value={ocrLang}
+                onChange={(e) => setOcrLang(e.target.value)}
+                aria-label={t(locale, "ocrLang")}
+              >
+                {OCR_LANG_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={busy || !path}
+                onClick={doOcr}
+              >
+                {t(locale, "ocr")}
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             className="btn-secondary"
@@ -2435,9 +2501,11 @@ function App() {
           >
             {t(locale, "scan")}
           </button>
-          <button type="button" disabled={busy} onClick={openScanDialog}>
-            {t(locale, "scanHardware")}
-          </button>
+          {scanBackend?.platform !== "android" ? (
+            <button type="button" disabled={busy} onClick={openScanDialog}>
+              {t(locale, "scanHardware")}
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -2537,8 +2605,12 @@ function App() {
             </h2>
             <p className="modal-hint">{t(locale, "scanDialogHint")}</p>
 
-            {scanBackend?.platform === "windows" ? (
-              <p className="modal-empty">{t(locale, "scanUnavailableWindows")}</p>
+            {hardwareScanUnavailable() ? (
+              <p className="modal-empty">
+                {scanBackend?.platform === "android"
+                  ? t(locale, "scanUnavailableAndroid")
+                  : t(locale, "scanUnavailableWindows")}
+              </p>
             ) : scanListing && scanDevices.length === 0 && !scanListError ? (
               <p className="modal-empty">{t(locale, "scanListing")}</p>
             ) : scanListError ? (
@@ -2572,7 +2644,7 @@ function App() {
               </ul>
             )}
 
-            {scanBackend?.platform !== "windows" ? (
+            {!hardwareScanUnavailable() ? (
               <div className="modal-options">
                 <label className="field">
                   {t(locale, "scanColorMode")}
@@ -2653,7 +2725,7 @@ function App() {
                 disabled={
                   busy ||
                   scanListing ||
-                  scanBackend?.platform === "windows" ||
+                  hardwareScanUnavailable() ||
                   !scanDeviceId
                 }
                 onClick={doHardwareScan}

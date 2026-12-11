@@ -167,7 +167,16 @@ pub fn backend_info() -> ScanBackendInfo {
             notes: "WIA not wired yet — use images→PDF; WIA bridge planned.".into(),
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "android")]
+    {
+        ScanBackendInfo {
+            platform: "android".into(),
+            backend: "none".into(),
+            scanimage: None,
+            notes: "Hardware SANE is unavailable on Android — use Images → PDF (gallery). Camera capture comes later.".into(),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
     {
         ScanBackendInfo {
             platform: std::env::consts::OS.into(),
@@ -940,6 +949,11 @@ fn user_home_dir() -> Result<PathBuf, ScanError> {
 /// Prefer XDG cache / home on `/var/home`. Never sandbox `/tmp` or composefs `/`.
 /// Host `scanimage` (--output-file) and MuPDF scratch must share this volume.
 pub fn scan_cache_root() -> Result<PathBuf, ScanError> {
+    if let Ok(base) = std::env::var("SCRIPTURA_CACHE_DIR") {
+        if !base.is_empty() {
+            return Ok(PathBuf::from(base).join("scan"));
+        }
+    }
     if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|p| !p.is_empty()) {
         let p = PathBuf::from(xdg);
         // Ignore XDG_CACHE_HOME if it points at /tmp (misconfigured sandbox).
@@ -959,6 +973,14 @@ pub fn scan_cache_root() -> Result<PathBuf, ScanError> {
 /// Default folder for scanned (and similar new) PDFs: XDG Documents/`scan`.
 /// Creates the directory when missing. Lives on `/var/home`, not composefs `/`.
 pub fn documents_scan_dir() -> Result<PathBuf, ScanError> {
+    // Android: keep exports under app cache (SAF Save As is the user-facing export).
+    if let Ok(base) = std::env::var("SCRIPTURA_CACHE_DIR") {
+        if !base.is_empty() {
+            let dir = PathBuf::from(base).join("exports");
+            std::fs::create_dir_all(&dir).map_err(|e| map_diskish(&dir, e))?;
+            return Ok(dir);
+        }
+    }
     let docs = if let Some(xdg) = std::env::var_os("XDG_DOCUMENTS_DIR").filter(|p| !p.is_empty()) {
         PathBuf::from(xdg)
     } else if let Some(d) = dirs::document_dir() {
@@ -1063,6 +1085,14 @@ pub fn cleanup_work_scan_leftovers(keep: Option<&Path>) -> Result<u32, ScanError
 
 /// Mutable work PDFs (edits / OCR scratch) — same volume as scan temps.
 pub fn app_work_dir() -> Result<PathBuf, ScanError> {
+    // Android: seeded from Tauri app_cache_dir at startup (see lib.rs).
+    if let Ok(base) = std::env::var("SCRIPTURA_CACHE_DIR") {
+        if !base.is_empty() {
+            let dir = PathBuf::from(base).join("work");
+            std::fs::create_dir_all(&dir).map_err(|e| map_diskish(&dir, e))?;
+            return Ok(dir);
+        }
+    }
     let dir = if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|p| !p.is_empty()) {
         let p = PathBuf::from(xdg);
         let s = p.to_string_lossy();
@@ -1075,6 +1105,7 @@ pub fn app_work_dir() -> Result<PathBuf, ScanError> {
         user_home_dir()?.join(".cache").join("scriptura").join("work")
     };
     std::fs::create_dir_all(&dir).map_err(|e| map_diskish(&dir, e))?;
+    #[cfg(not(target_os = "android"))]
     ensure_free_space(&dir, MIN_FREE_BYTES / 2)?;
     Ok(dir)
 }

@@ -61,17 +61,40 @@ npx tauri android build --debug --apk --target aarch64 --ci \
 
 Without these, `mupdf-sys` typically fails compile or link.
 
-## Spike status (2026-12-11)
+## Spike / MVP status (2026-12-11)
 
 | Check | Result |
 |-------|--------|
 | Shell APK (no MuPDF) | OK |
-| MuPDF / `mupdf` 0.8 aarch64 APK | OK (symbols + “Written by MuPDF 1.27.2” in `.so`) |
-| Device / emulator `pdf_render_page` smoke | **Not run** — no AVD/device attached on the spike host |
-| SAF content-URI I/O | Not implemented (next phase) |
-| OCR / SANE | Out of scope |
+| MuPDF / `mupdf` 0.8 aarch64 APK | OK |
+| SAF content-URI → cache → MuPDF + Save via SAF | In app (`src/docIo.ts` + `tauri-plugin-fs`) |
+| SANE / Flatpak / OCR gated on Android | Yes (Images → PDF remains) |
+| Signatures under app data | Yes (`SCRIPTURA_DATA_DIR` seeded on Android) |
+| Device / emulator smoke | **Not run** — no emulator package / AVD on this host |
 
-Debug APK size is large (~280 MB unstripped). Sideload with `adb install -r …/app-universal-debug.apk` when a device is available.
+Debug APK size is large (~280 MB unstripped).
+
+## Sideload (no emulator on this machine)
+
+This Bazzite worker has SDK platform-tools but **no** `emulator` package or AVDs. Smoke on a phone/tablet:
+
+```bash
+# USB debugging on, authorize the machine
+adb devices
+adb install -r \
+  src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+adb shell am start -n org.scriptura.app/.MainActivity
+```
+
+Optional local APK copy (gitignored): `packaging/android/.local/app-universal-debug.apk`.
+
+To add an emulator later:
+
+```bash
+sdkmanager "emulator" "system-images;android-35;google_apis;arm64-v8a"
+avdmanager create avd -n scriptura_api35 -k "system-images;android-35;google_apis;arm64-v8a"
+emulator -avd scriptura_api35 &
+```
 
 ## Desktop
 
@@ -79,7 +102,6 @@ Do not source Android `LD`/`LDFLAGS` into desktop Tauri builds. Keep Linux/Windo
 
 ## Next
 
-1. Install/run emulator or USB device; smoke `pdf_render_page` on a fixture PDF.
-2. SAF session adapter (content URI → app cache → MuPDF paths).
-3. `cfg(target_os = "android")` gates for scan/OCR UI.
-4. Optional CI: `workflow_dispatch` debug APK artifact (not on every desktop release).
+1. Sideload / AVD: open fixture PDF, render page, Save As via SAF.
+2. Touch UX polish; optional camera → PDF.
+3. Optional CI: `workflow_dispatch` debug APK artifact (not on every desktop release).
