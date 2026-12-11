@@ -300,6 +300,8 @@ function App() {
   const [activeSignature, setActiveSignature] = useState<SignatureInfo | null>(
     null,
   );
+  /** width/height of active signature image; 0 if unknown. */
+  const [sigAspect, setSigAspect] = useState(0);
   const [sigDrag, setSigDrag] = useState<{
     x0: number;
     y0: number;
@@ -1168,8 +1170,19 @@ function App() {
     h: number;
   }) {
     if (!path || !activeSignature) return;
-    const w = Math.max(box.w, 48);
-    const h = Math.max(box.h, 18);
+    let w = Math.max(box.w, 48);
+    let h = Math.max(box.h, 18);
+    // Fit inside the drag rect without stretching the ink (object-fit: contain).
+    if (sigAspect > 0) {
+      const boxAspect = w / h;
+      if (boxAspect > sigAspect) {
+        w = h * sigAspect;
+      } else {
+        h = w / sigAspect;
+      }
+      w = Math.max(w, 48);
+      h = Math.max(h, 18);
+    }
     await applyMutation("sign", async (out) => {
       await invoke("pdf_insert_image", {
         req: {
@@ -1187,6 +1200,14 @@ function App() {
       setSigDrag(null);
       setStatus(t(locale, "done"));
     });
+  }
+
+  function cancelSignaturePlace() {
+    setPlaceMode((m) => (m === "signature" ? "none" : m));
+    setSigDrag(null);
+    setActiveSignature(null);
+    setSigAspect(0);
+    setStatus(t(locale, "signPlaceCancel"));
   }
 
   async function onPageDoubleClick(e: React.MouseEvent) {
@@ -1459,7 +1480,7 @@ function App() {
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (textBox) return;
+      if (textBox || signModalOpen) return;
       const mod = ev.ctrlKey || ev.metaKey;
       if (mod && ev.key.toLowerCase() === "c") {
         if (!selectedWords.length) return;
@@ -1478,13 +1499,25 @@ function App() {
         ev.preventDefault();
         zoomReset();
       }
-      if (ev.key === "Escape" && selectedWords.length) {
-        setSelectedWords([]);
+      if (ev.key === "Escape") {
+        if (placeMode === "signature" || sigDrag) {
+          ev.preventDefault();
+          cancelSignaturePlace();
+          return;
+        }
+        if (placeMode === "image") {
+          ev.preventDefault();
+          setPlaceMode("none");
+          return;
+        }
+        if (selectedWords.length) {
+          setSelectedWords([]);
+        }
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [selectedWords, textBox, locale]);
+  }, [selectedWords, textBox, locale, placeMode, sigDrag, signModalOpen]);
 
   // Ctrl/Cmd + wheel zoom (non-passive so we can prevent browser page zoom).
   useEffect(() => {
@@ -2674,11 +2707,28 @@ function App() {
         onStatus={setStatus}
         onPlace={(sig) => {
           setActiveSignature(sig);
+          setSigAspect(0);
           setDrawMode(false);
           setPlaceMode("signature");
           setSigDrag(null);
           clearTextBoxUi();
           setStatus(t(locale, "signPlaceHint"));
+          // Measure natural aspect so drag-box placement does not stretch ink.
+          invoke<string>("signature_data_url", { path: sig.path })
+            .then(
+              (url) =>
+                new Promise<number>((resolve) => {
+                  const img = new Image();
+                  img.onload = () =>
+                    resolve(
+                      img.naturalWidth / Math.max(img.naturalHeight, 1),
+                    );
+                  img.onerror = () => resolve(0);
+                  img.src = url;
+                }),
+            )
+            .then((aspect) => setSigAspect(aspect))
+            .catch(() => setSigAspect(0));
         }}
       />
 
@@ -2706,7 +2756,9 @@ function App() {
             onPointerUp={onPointerUp}
             onDoubleClick={onPageDoubleClick}
             onPointerLeave={() => {
-              if (!textDrag) onPointerUp();
+              // Don't auto-commit text/signature box drags when the pointer
+              // leaves the page (easy to do while sizing). Ink strokes still end.
+              if (!textDrag && !sigDrag) onPointerUp();
             }}
           >
             <img

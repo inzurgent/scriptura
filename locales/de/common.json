@@ -144,5 +144,7 @@
   "signDelete": "Löschen",
   "signSaved": "Unterschrift gespeichert",
   "signPlaceHint": "Auf der Seite ziehen, um den Unterschriftenrahmen zu bemessen.",
+  "signPlaceCancel": "Platzieren der Unterschrift abgebrochen.",
+  "signEmptyPad": "Bitte zuerst auf dem Pad zeichnen, bevor Sie speichern.",
   "signOpen": "Unterschreiben…"
 }
