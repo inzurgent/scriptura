@@ -534,6 +534,90 @@ html[data-theme="dark"] .text-box-frame {
   gap: 0.75rem;
 }
 
+.modal.modal-wide {
+  width: min(36rem, 100%);
+}
+
+.sign-draw-block,
+.sign-library {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.sign-canvas {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  touch-action: none;
+  cursor: crosshair;
+  border: 1px solid var(--line);
+  border-radius: 0.25rem;
+  background-color: #f3f3f3;
+  background-image:
+    linear-gradient(45deg, #e4e4e4 25%, transparent 25%),
+    linear-gradient(-45deg, #e4e4e4 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e4e4e4 75%),
+    linear-gradient(-45deg, transparent 75%, #e4e4e4 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+
+.sign-canvas.drawing {
+  cursor: crosshair;
+}
+
+.sign-draw-actions {
+  justify-content: flex-start;
+  margin-top: 0;
+}
+
+.sign-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+  max-height: 14rem;
+  overflow: auto;
+}
+
+.sign-item {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  background: var(--control-bg);
+}
+
+.sign-thumb {
+  width: 7rem;
+  height: 2.6rem;
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 0.2rem;
+  flex: 0 0 auto;
+}
+
+.sign-thumb-empty {
+  background: color-mix(in srgb, var(--muted) 12%, var(--control-bg));
+}
+
+.sign-item-meta {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sign-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
 .modal-title {
   margin: 0;
   font-size: 1.2rem;

@@ -25,6 +25,10 @@ import {
   type ScanContinueMode,
   type UiPrefs,
 } from "./prefs";
+import {
+  SignaturesModal,
+  type SignatureInfo,
+} from "./SignaturesModal";
 import "./App.css";
 
 type AppInfo = {
@@ -286,10 +290,22 @@ function App() {
   const finishScanSessionRef = useRef<() => Promise<void>>(async () => {});
   pathRef.current = path;
   const [drawMode, setDrawMode] = useState(false);
-  const [placeMode, setPlaceMode] = useState<"none" | "text" | "image">("none");
+  const [placeMode, setPlaceMode] = useState<
+    "none" | "text" | "image" | "signature"
+  >("none");
   const [insertText, setInsertText] = useState("");
   const [insertFontSize, setInsertFontSize] = useState(14);
   const [insertImagePath, setInsertImagePath] = useState("");
+  const [signModalOpen, setSignModalOpen] = useState(false);
+  const [activeSignature, setActiveSignature] = useState<SignatureInfo | null>(
+    null,
+  );
+  const [sigDrag, setSigDrag] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
   /** Live drag corners in PDF points while sizing a text region. */
   const [textDrag, setTextDrag] = useState<{
     x0: number;
@@ -358,9 +374,13 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!scanDialogOpen && !scanContinueOpen) return;
+    if (!scanDialogOpen && !scanContinueOpen && !signModalOpen) return;
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;
+      if (signModalOpen) {
+        setSignModalOpen(false);
+        return;
+      }
       if (scanContinueOpen) {
         finishScanSessionRef.current().catch((e) => setStatus(String(e)));
         return;
@@ -369,7 +389,7 @@ function App() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [scanDialogOpen, scanContinueOpen]);
+  }, [scanDialogOpen, scanContinueOpen, signModalOpen]);
 
   useEffect(() => {
     applyResolvedTheme(resolveTheme(themePref));
@@ -1141,9 +1161,44 @@ function App() {
     }
   }
 
+  async function placeSignatureBox(box: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  }) {
+    if (!path || !activeSignature) return;
+    const w = Math.max(box.w, 48);
+    const h = Math.max(box.h, 18);
+    await applyMutation("sign", async (out) => {
+      await invoke("pdf_insert_image", {
+        req: {
+          path,
+          page,
+          imagePath: activeSignature.path,
+          x: box.x,
+          y: box.y,
+          width: w,
+          height: h,
+          outPath: out,
+        },
+      });
+      setPlaceMode("none");
+      setSigDrag(null);
+      setStatus(t(locale, "done"));
+    });
+  }
+
   async function onPageDoubleClick(e: React.MouseEvent) {
-    if (!path || busy || textDrag) return;
-    if (placeMode === "text" || placeMode === "image" || drawMode) return;
+    if (!path || busy || textDrag || sigDrag) return;
+    if (
+      placeMode === "text" ||
+      placeMode === "image" ||
+      placeMode === "signature" ||
+      drawMode
+    ) {
+      return;
+    }
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
     setSelectDrag(null);
@@ -1214,6 +1269,14 @@ function App() {
       setTextDrag({ x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] });
       return;
     }
+    if (placeMode === "signature") {
+      e.preventDefault();
+      const pt = clientToPdf(e.clientX, e.clientY);
+      if (!pt) return;
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      setSigDrag({ x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] });
+      return;
+    }
     if (placeMode === "image") {
       e.preventDefault();
       placeImageAt(e.clientX, e.clientY).catch((err) => setStatus(String(err)));
@@ -1240,6 +1303,12 @@ function App() {
       const pt = clientToPdf(e.clientX, e.clientY);
       if (!pt) return;
       setTextDrag((d) => (d ? { ...d, x1: pt[0], y1: pt[1] } : d));
+      return;
+    }
+    if (sigDrag) {
+      const pt = clientToPdf(e.clientX, e.clientY);
+      if (!pt) return;
+      setSigDrag((d) => (d ? { ...d, x1: pt[0], y1: pt[1] } : d));
       return;
     }
     if (selectDrag) {
@@ -1274,6 +1343,15 @@ function App() {
         };
       }
       beginTextBoxEdit(box);
+      return;
+    }
+    if (sigDrag) {
+      let box = normalizePdfRect(sigDrag.x0, sigDrag.y0, sigDrag.x1, sigDrag.y1);
+      if (box.w < 24 || box.h < 12) {
+        box = { x: sigDrag.x0, y: sigDrag.y0, w: 160, h: 48 };
+      }
+      setSigDrag(null);
+      placeSignatureBox(box).catch((err) => setStatus(String(err)));
       return;
     }
     if (selectDrag) {
@@ -1750,6 +1828,9 @@ function App() {
   const liveTextRect = textDrag
     ? normalizePdfRect(textDrag.x0, textDrag.y0, textDrag.x1, textDrag.y1)
     : textBox;
+  const liveSigRect = sigDrag
+    ? normalizePdfRect(sigDrag.x0, sigDrag.y0, sigDrag.x1, sigDrag.y1)
+    : null;
   const overlayBox =
     textBox && editTarget
       ? fitTextOverlayBox(boxText || " ", insertFontSize, {
@@ -2147,6 +2228,21 @@ function App() {
         </div>
 
         <div className="tool-group">
+          <span className="tool-label">{t(locale, "toolSign")}</span>
+          <button
+            type="button"
+            disabled={busy}
+            aria-pressed={signModalOpen || placeMode === "signature"}
+            onClick={() => {
+              setDrawMode(false);
+              setSignModalOpen(true);
+            }}
+          >
+            {t(locale, "signOpen")}
+          </button>
+        </div>
+
+        <div className="tool-group">
           <span className="tool-label">{t(locale, "toolAnnotate")}</span>
           <button type="button" disabled={busy || !path} onClick={doHighlight}>
             {t(locale, "highlight")}
@@ -2165,7 +2261,10 @@ function App() {
               checked={drawMode}
               onChange={(e) => {
                 setDrawMode(e.target.checked);
-                if (e.target.checked) setPlaceMode("none");
+                if (e.target.checked) {
+                  setPlaceMode("none");
+                  setSigDrag(null);
+                }
               }}
               disabled={!path}
             />
@@ -2566,6 +2665,23 @@ function App() {
         </div>
       ) : null}
 
+      <SignaturesModal
+        locale={locale}
+        open={signModalOpen}
+        busy={busy}
+        hasDoc={!!path}
+        onClose={() => setSignModalOpen(false)}
+        onStatus={setStatus}
+        onPlace={(sig) => {
+          setActiveSignature(sig);
+          setDrawMode(false);
+          setPlaceMode("signature");
+          setSigDrag(null);
+          clearTextBoxUi();
+          setStatus(t(locale, "signPlaceHint"));
+        }}
+      />
+
       <div className="status-bar" role="status">
         <p className="status">
           <strong>{t(locale, "status")}:</strong> {status || "—"}
@@ -2649,6 +2765,15 @@ function App() {
                   width={overlayBox.w / PDF_SCALE}
                   height={overlayBox.h / PDF_SCALE}
                   className="text-box-frame"
+                />
+              ) : null}
+              {liveSigRect && liveSigRect.w > 0 && liveSigRect.h > 0 ? (
+                <rect
+                  x={liveSigRect.x / PDF_SCALE}
+                  y={liveSigRect.y / PDF_SCALE}
+                  width={liveSigRect.w / PDF_SCALE}
+                  height={liveSigRect.h / PDF_SCALE}
+                  className="select-marquee"
                 />
               ) : null}
             </svg>

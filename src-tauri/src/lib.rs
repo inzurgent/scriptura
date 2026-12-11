@@ -1,6 +1,7 @@
 pub mod ocr;
 pub mod pdf;
 pub mod scan;
+pub mod signatures;
 
 use ocr::{OcrRequest, TessdataStatus};
 use pdf::{
@@ -10,6 +11,7 @@ use pdf::{
 };
 use scan::{ScanBackendInfo, ScanDevice, ScanJob};
 use serde::Serialize;
+use signatures::SignatureInfo;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -323,6 +325,38 @@ fn cleanup_work_scan_leftovers(keep_path: Option<String>) -> Result<u32, String>
     scan::cleanup_work_scan_leftovers(keep).map_err(err_str)
 }
 
+#[tauri::command]
+fn signatures_dir() -> Result<String, String> {
+    signatures::signatures_dir()
+        .map(|p| p.display().to_string())
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn signature_list() -> Result<Vec<SignatureInfo>, String> {
+    signatures::list_signatures().map_err(err_str)
+}
+
+#[tauri::command]
+fn signature_save_png(name: String, png_base64: String) -> Result<SignatureInfo, String> {
+    signatures::save_png(name, png_base64).map_err(err_str)
+}
+
+#[tauri::command]
+fn signature_import(name: String, source_path: String) -> Result<SignatureInfo, String> {
+    signatures::import_image(name, source_path).map_err(err_str)
+}
+
+#[tauri::command]
+fn signature_delete(id: String) -> Result<(), String> {
+    signatures::delete_signature(id).map_err(err_str)
+}
+
+#[tauri::command]
+fn signature_data_url(path: String) -> Result<String, String> {
+    signatures::read_data_url(path).map_err(err_str)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -334,6 +368,12 @@ pub fn run() {
             documents_scan_dir,
             ensure_writable_dir,
             cleanup_work_scan_leftovers,
+            signatures_dir,
+            signature_list,
+            signature_save_png,
+            signature_import,
+            signature_delete,
+            signature_data_url,
             pdf_page_count,
             pdf_page_text,
             pdf_search_page,

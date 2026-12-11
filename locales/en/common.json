@@ -128,5 +128,21 @@
   "noDoc": "Open a PDF, drop one here, or load a fixture to begin.",
   "working": "Working…",
   "done": "Done",
-  "hits": "hits"
+  "hits": "hits",
+  "toolSign": "Sign",
+  "signTitle": "Signatures",
+  "signHint": "Draw or import a signature, save it for reuse, then Place and drag a box on the page. The signature is written into the PDF — use Save / Save As as usual.",
+  "signName": "Name",
+  "signDefaultName": "My signature",
+  "signDraw": "Draw",
+  "signClearPad": "Clear pad",
+  "signImport": "Import image…",
+  "signSaveDrawn": "Save drawing",
+  "signLibrary": "Saved signatures",
+  "signLibraryEmpty": "No saved signatures yet.",
+  "signPlace": "Place on page",
+  "signDelete": "Delete",
+  "signSaved": "Signature saved",
+  "signPlaceHint": "Drag on the page to size the signature box.",
+  "signOpen": "Sign…"
 }

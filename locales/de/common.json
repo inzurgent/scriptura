@@ -128,5 +128,21 @@
   "noDoc": "PDF öffnen, hier ablegen oder Testdatei laden.",
   "working": "Arbeitet…",
   "done": "Fertig",
-  "hits": "Treffer"
+  "hits": "Treffer",
+  "toolSign": "Unterschreiben",
+  "signTitle": "Unterschriften",
+  "signHint": "Unterschrift zeichnen oder Bild importieren, speichern und wiederverwenden. Platzieren: auf der Seite einen Rahmen ziehen. Die Unterschrift wird ins PDF geschrieben — Speichern / Speichern unter wie gewohnt.",
+  "signName": "Name",
+  "signDefaultName": "Meine Unterschrift",
+  "signDraw": "Zeichnen",
+  "signClearPad": "Pad leeren",
+  "signImport": "Bild importieren…",
+  "signSaveDrawn": "Zeichnung speichern",
+  "signLibrary": "Gespeicherte Unterschriften",
+  "signLibraryEmpty": "Noch keine Unterschriften gespeichert.",
+  "signPlace": "Auf Seite platzieren",
+  "signDelete": "Löschen",
+  "signSaved": "Unterschrift gespeichert",
+  "signPlaceHint": "Auf der Seite ziehen, um den Unterschriftenrahmen zu bemessen.",
+  "signOpen": "Unterschreiben…"
 }
