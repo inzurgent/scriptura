@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { materializeImages } from "./docIo";
 import { t, type Locale } from "./i18n";
 
 export type SignatureInfo = {
@@ -150,9 +151,10 @@ export function SignaturesModal({
       selected.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ||
       t(locale, "signDefaultName");
     try {
+      const [local] = await materializeImages([selected]);
       const info = await invoke<SignatureInfo>("signature_import", {
         name: label,
-        sourcePath: selected,
+        sourcePath: local ?? selected,
       });
       setName("");
       await reload();
