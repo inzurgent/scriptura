@@ -10,11 +10,11 @@ Fast viewing, **real base-content text editing**, page organize, **images→PDF 
 
 ## Download
 
-**Current Windows release:** [**v0.1.7**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.7) — NSIS installer. Undo and Redo reverse the last edit, and Rotate left or right keeps the page orientation after Save, including after freehand drawing.
+**Current Windows release:** [**v0.1.8**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.8) — NSIS installer. Zoom steps by 1%, and long text stays visible in the in-page editor while typing.
 
 Linux Flatpak and AppImage remain on [v0.1.4](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4).
 
-Previous: [v0.1.6](https://github.com/inzurgent/scriptura/releases/tag/v0.1.6).
+Previous: [v0.1.7](https://github.com/inzurgent/scriptura/releases/tag/v0.1.7).
 
 ### Flatpak (Bazzite / Linux)
 
@@ -31,7 +31,7 @@ Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatp
 
 ### Windows
 
-Download [`Scriptura_0.1.7_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.7/Scriptura_0.1.7_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
+Download [`Scriptura_0.1.8_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.8/Scriptura_0.1.8_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
 
 OCR needs Tesseract on `PATH` (optional). Hardware scanning is Linux-only for now — use Images→PDF. Details: [`packaging/windows/README.md`](./packaging/windows/README.md).
 
@@ -63,6 +63,7 @@ MVP core in progress:
 - [x] Linux AppImage (Tauri via GitHub Actions)
 - [x] Default zoom on open (Fit width / Fit page / 100% / Custom %)
 - [x] Zoom range 1%–400% (toolbar, wheel, Custom default)
+- [x] Live zoom steps by 1% (toolbar, Ctrl+/-, Ctrl+wheel)
 - [x] PDF signatures (draw/import, place, reuse library)
 
 ## Develop

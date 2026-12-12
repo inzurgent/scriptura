@@ -1,17 +1,17 @@
 # Scriptura for Windows
 
 App ID / product: **Scriptura** (`org.scriptura.app`)  
-Feature parity: shared UI with Linux builds on **[`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4)**; Windows **v0.1.7** adds Undo and Redo, and rotates the current page left or right while keeping that orientation after Save.
+Feature parity: shared UI with Linux builds on **[`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4)**; Windows **v0.1.8** steps zoom by 1% and keeps long text visible in the in-page editor.
 
 ## Download
 
-**Current release:** [`v0.1.7`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.7)
+**Current release:** [`v0.1.8`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.8)
 
-Artifact: **NSIS installer** [`Scriptura_0.1.7_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.7/Scriptura_0.1.7_x64-setup.exe)
+Artifact: **NSIS installer** [`Scriptura_0.1.8_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.8/Scriptura_0.1.8_x64-setup.exe)
 
 ### Install
 
-1. Download the `-setup.exe` from the [v0.1.7](https://github.com/inzurgent/scriptura/releases/tag/v0.1.7) Assets.
+1. Download the `-setup.exe` from the [v0.1.8](https://github.com/inzurgent/scriptura/releases/tag/v0.1.8) Assets.
 2. Run the installer (per-user or machine — NSIS offers both).
 3. Start **Scriptura** from the Start menu.
 
@@ -38,10 +38,10 @@ GitHub Actions: [`.github/workflows/windows.yml`](../../.github/workflows/window
 
 ```bash
 # Preferred: cut a version release tag (uploads NSIS onto that GitHub Release)
-git tag v0.1.7
-git push origin v0.1.7
+git tag v0.1.8
+git push origin v0.1.8
 
-# Or Actions → Windows → Run workflow → tag v0.1.7
+# Or Actions → Windows → Run workflow → tag v0.1.8
 ```
 
 Local (on a Windows machine with VS Build Tools, LLVM, Node, Rust):

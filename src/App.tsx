@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -164,6 +164,44 @@ function fitTextOverlayBox(
   return { x, y, w, h };
 }
 
+/**
+ * Size the in-page editor to the current string so glyphs stay inside the box.
+ * Width follows the longest line, with padding so a short measure cannot overflow.
+ * Height follows the line count, including blank lines from Enter.
+ */
+function measureEditBoxCss(
+  text: string,
+  fontPx: number,
+  minW: number,
+  minH: number,
+): { width: number; height: number } {
+  const fs = Math.max(fontPx, 1);
+  // padding 2px 6px plus 2px border on each side, plus caret and measure slack.
+  const padX = 6 * 2 + 2 * 2 + Math.ceil(fs * 0.8);
+  const padY = 2 * 2 + 2 * 2 + 2;
+  const lineH = fs * 1.25;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    const canvas = document.createElement("canvas");
+    ctx = canvas.getContext("2d");
+    if (ctx) ctx.font = `${fs}px Helvetica, Arial, sans-serif`;
+  } catch {
+    ctx = null;
+  }
+  const measure = (s: string) =>
+    ctx ? ctx.measureText(s).width : s.length * fs * 0.62;
+
+  const paragraphs = text.split("\n");
+  let longest = 0;
+  for (const p of paragraphs) {
+    longest = Math.max(longest, measure(p.length ? p : " "));
+  }
+  const width = Math.max(minW, Math.ceil(longest + padX));
+  const lines = Math.max(1, paragraphs.length);
+  const height = Math.max(minH, Math.ceil(lines * lineH + padY));
+  return { width, height };
+}
+
 const FIXTURE_ROOT =
   "/cursor/stores/bc-f11e245c-ab73-44fc-b89b-d4b702573edd/docs/fixtures";
 
@@ -184,7 +222,8 @@ const PDF_SCALE = 72 / RENDER_DPI;
 /** Allow very small overview zoom (toolbar / Ctrl+wheel / Custom default). */
 const ZOOM_MIN = 0.01;
 const ZOOM_MAX = 4;
-const ZOOM_STEP = 0.1;
+/** One percentage point per toolbar, keyboard, or wheel step. */
+const ZOOM_STEP = 0.01;
 /** Document states kept for Undo and Redo. Older copies are deleted. */
 const HISTORY_LIMIT = 50;
 
@@ -200,6 +239,13 @@ type HistoryEntry = {
 function clampZoom(z: number): number {
   const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
   return Math.round(clamped * 100) / 100;
+}
+
+/** Move live zoom onto the next whole-percent neighbor. */
+function nextZoomStep(current: number, direction: 1 | -1): number {
+  const pct = Math.round(current * 100);
+  const stepPct = Math.round(ZOOM_STEP * 100);
+  return clampZoom((pct + direction * stepPct) / 100);
 }
 
 /** Join path segments with `\` on Windows drive/UNC roots, else `/`. */
@@ -1380,11 +1426,11 @@ function App() {
   }
 
   function zoomIn() {
-    applyZoom(zoomRef.current + ZOOM_STEP);
+    applyZoom(nextZoomStep(zoomRef.current, 1));
   }
 
   function zoomOut() {
-    applyZoom(zoomRef.current - ZOOM_STEP);
+    applyZoom(nextZoomStep(zoomRef.current, -1));
   }
 
   function zoomReset() {
@@ -2037,6 +2083,16 @@ function App() {
     return () => window.clearTimeout(id);
   }, [textBox]);
 
+  // After the overlay grows, a leftover scroll offset can shift every glyph
+  // out of the clipped field. Reset once the new size is in place. When the
+  // box already fits the string, the caret stays visible at scroll origin.
+  useLayoutEffect(() => {
+    const el = boxInputRef.current;
+    if (!el || !textBox) return;
+    el.scrollLeft = 0;
+    el.scrollTop = 0;
+  }, [textBox, boxText, zoom, insertFontSize]);
+
   useEffect(() => {
     if (!textBox) return;
     const onKey = (ev: KeyboardEvent) => {
@@ -2120,8 +2176,8 @@ function App() {
     const onWheel = (ev: WheelEvent) => {
       if (!(ev.ctrlKey || ev.metaKey)) return;
       ev.preventDefault();
-      const factor = ev.deltaY < 0 ? 1.1 : 1 / 1.1;
-      applyZoom(zoomRef.current * factor, ev.clientX, ev.clientY);
+      const dir = ev.deltaY < 0 ? 1 : -1;
+      applyZoom(nextZoomStep(zoomRef.current, dir < 0 ? -1 : 1), ev.clientX, ev.clientY);
     };
     pane.addEventListener("wheel", onWheel, { passive: false });
     return () => pane.removeEventListener("wheel", onWheel);
@@ -2514,6 +2570,31 @@ function App() {
     const frame = frameRef.current.getBoundingClientRect();
     // PDF points → CSS px using the displayed page scale (not / PDF_SCALE alone).
     return insertFontSize * (frame.height / (render.height * PDF_SCALE));
+  })();
+  const editBoxLayout = (() => {
+    if (!textBox || !textBoxCss) return null;
+    const minW = Math.max(textBoxCss.width, overlayFontCss * 4);
+    const minH = Math.max(textBoxCss.height, overlayFontCss * 1.35);
+    return measureEditBoxCss(
+      boxText.length ? boxText : " ",
+      overlayFontCss,
+      minW,
+      minH,
+    );
+  })();
+  const editFramePdf = (() => {
+    if (!overlayBox || !editBoxLayout || !render || !frameRef.current) {
+      return overlayBox;
+    }
+    const frame = frameRef.current.getBoundingClientRect();
+    const sx = frame.width / Math.max(render.width, 1);
+    const sy = frame.height / Math.max(render.height, 1);
+    return {
+      x: overlayBox.x,
+      y: overlayBox.y,
+      w: (editBoxLayout.width / Math.max(sx, 0.0001)) * PDF_SCALE,
+      h: (editBoxLayout.height / Math.max(sy, 0.0001)) * PDF_SCALE,
+    };
   })();
 
   const displayPath = saveTarget || path;
@@ -3489,12 +3570,14 @@ function App() {
               {strokePath ? (
                 <path d={strokePath} className="ink-preview" fill="none" />
               ) : null}
-              {overlayBox && overlayBox.w > 0 && overlayBox.h > 0 ? (
+              {(editFramePdf ?? overlayBox) &&
+              (editFramePdf ?? overlayBox)!.w > 0 &&
+              (editFramePdf ?? overlayBox)!.h > 0 ? (
                 <rect
-                  x={overlayBox.x / PDF_SCALE}
-                  y={overlayBox.y / PDF_SCALE}
-                  width={overlayBox.w / PDF_SCALE}
-                  height={overlayBox.h / PDF_SCALE}
+                  x={(editFramePdf ?? overlayBox)!.x / PDF_SCALE}
+                  y={(editFramePdf ?? overlayBox)!.y / PDF_SCALE}
+                  width={(editFramePdf ?? overlayBox)!.w / PDF_SCALE}
+                  height={(editFramePdf ?? overlayBox)!.h / PDF_SCALE}
                   className="text-box-frame"
                 />
               ) : null}
@@ -3516,8 +3599,8 @@ function App() {
                 style={{
                   left: textBoxCss.left,
                   top: textBoxCss.top,
-                  width: Math.max(textBoxCss.width, overlayFontCss * 4),
-                  height: Math.max(textBoxCss.height, overlayFontCss * 1.35),
+                  width: editBoxLayout?.width ?? Math.max(textBoxCss.width, overlayFontCss * 4),
+                  height: editBoxLayout?.height ?? Math.max(textBoxCss.height, overlayFontCss * 1.35),
                   fontSize: `${overlayFontCss}px`,
                   lineHeight: "1.25",
                 }}
