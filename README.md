@@ -10,9 +10,9 @@ Fast viewing, **real base-content text editing**, page organize, **images→PDF 
 
 ## Download
 
-**Current release:** [**v0.1.9**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.9) — Linux Flatpak and AppImage, Windows NSIS, and an Android debug APK. Live zoom steps by 1%, and Undo / Redo are on the shared toolbar.
+**Current Windows release:** [**v0.1.10**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.10) — Windows NSIS. Freehand keeps multiple strokes, find and replace work across the document, signatures land in the drag box, and highlight stays visible after Save.
 
-Previous: [v0.1.8](https://github.com/inzurgent/scriptura/releases/tag/v0.1.8).
+Previous Windows and multi-platform release: [v0.1.9](https://github.com/inzurgent/scriptura/releases/tag/v0.1.9) — Linux Flatpak and AppImage, Windows NSIS, and an Android debug APK.
 
 ### Flatpak (Bazzite / Linux)
 
@@ -29,7 +29,7 @@ Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatp
 
 ### Windows
 
-Download [`Scriptura_0.1.9_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.9/Scriptura_0.1.9_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
+Download [`Scriptura_0.1.10_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.10/Scriptura_0.1.10_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
 
 OCR needs Tesseract on `PATH` (optional). Hardware scanning is Linux-only for now — use Images→PDF. Details: [`packaging/windows/README.md`](./packaging/windows/README.md).
 

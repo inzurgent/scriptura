@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
@@ -57,7 +57,15 @@ type PageRender = {
   width: number;
   height: number;
   pngBase64: string;
+  pngPath?: string | null;
 };
+
+function pageImageSrc(img: PageRender): string {
+  if (img.pngPath) {
+    return convertFileSrc(img.pngPath);
+  }
+  return `data:image/png;base64,${img.pngBase64}`;
+}
 
 type SearchHit = {
   page: number;
@@ -372,8 +380,8 @@ function App() {
   const zoomRef = useRef(1);
   /** Apply Settings default zoom after the next open/create refresh. */
   const wantDefaultZoomRef = useRef(false);
-  const [needle, setNeedle] = useState("literally what he thinks");
-  const [replacement, setReplacement] = useState("exactly what he believes");
+  const [needle, setNeedle] = useState("");
+  const [replacement, setReplacement] = useState("");
   const [findHits, setFindHits] = useState<SearchHit[]>([]);
   const [ocrLang, setOcrLang] = useState("eng");
   const [scanDevices, setScanDevices] = useState<ScanDevice[]>([]);
@@ -458,6 +466,32 @@ function App() {
   const [keptStrokes, setKeptStrokes] = useState<
     { id: number; points: [number, number][] }[]
   >([]);
+  const textDragRef = useRef<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
+  const sigDragRef = useRef<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
+  const selectDragRef = useRef<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
+  const gestureDoneRef = useRef(true);
+  const pointerApiRef = useRef<{
+    move: (x: number, y: number) => void;
+    up: (x?: number, y?: number) => void;
+  }>({
+    move: () => undefined,
+    up: () => undefined,
+  });
   const strokeRef = useRef<[number, number][]>([]);
   const keptStrokesRef = useRef<{ id: number; points: [number, number][]; queued: boolean }[]>(
     [],
@@ -698,15 +732,17 @@ function App() {
       path: docPath,
       page: safe,
       dpi: RENDER_DPI,
+      preview: true,
     });
     setRender(img);
+    setSelectedWords([]);
+    selectDragRef.current = null;
+    setSelectDrag(null);
     const words = await invoke<TextHit[]>("pdf_page_words", {
       path: docPath,
       page: safe,
     }).catch(() => [] as TextHit[]);
     setPageWords(words);
-    setSelectedWords([]);
-    setSelectDrag(null);
     setFindHits([]);
   }, []);
 
@@ -783,7 +819,8 @@ function App() {
       // Android SAF returns content:// — copy into app cache for MuPDF.
       const workPath = await materializeForEdit(docPath);
       if (info?.platform !== "android") {
-        await invoke("ocr_ensure_packs").catch(() => undefined);
+        // Pack download can wait on the network. Do not hold document open for it.
+        void invoke("ocr_ensure_packs").catch(() => undefined);
       }
       setPath(workPath);
       pathRef.current = workPath;
@@ -1387,39 +1424,115 @@ function App() {
     }
   }
 
+  async function findHitsFrom(src: string, start: number): Promise<{ page: number; hits: SearchHit[] } | null> {
+    const q = needle.trim();
+    if (!q) return null;
+    const count = await invoke<number>("pdf_page_count", { path: src });
+    if (count < 1) return null;
+    for (let i = 0; i < count; i++) {
+      const idx = (start + i) % count;
+      const hits = await invoke<SearchHit[]>("pdf_search_page", {
+        path: src,
+        page: idx,
+        needle: q,
+      });
+      if (hits.length) return { page: idx, hits };
+    }
+    return null;
+  }
+
   async function applyEdit() {
     if (!path) return;
-    await applyMutation("edit", async (out) => {
-      await invoke("pdf_edit_text", {
-        req: {
-          path: pathRef.current || path,
-          page,
-          needle,
-          replacement,
-          outPath: out,
-        },
+    const q = needle.trim();
+    if (!q) {
+      setStatus(t(locale, "findNeedQuery"));
+      return;
+    }
+    const src = pathRef.current || path;
+    let target = pageRef.current;
+    try {
+      const current = await invoke<SearchHit[]>("pdf_search_page", {
+        path: src,
+        page: target,
+        needle: q,
       });
-    });
+      if (!current.length) {
+        const found = await findHitsFrom(src, target);
+        if (!found) {
+          setFindHits([]);
+          setStatus(t(locale, "findNoText"));
+          return;
+        }
+        target = found.page;
+      }
+    } catch (err) {
+      setStatus(String(err));
+      return;
+    }
+    await applyMutation(
+      "edit",
+      async (out) => {
+        await invoke("pdf_edit_text", {
+          req: {
+            path: pathRef.current || path,
+            page: target,
+            needle: q,
+            replacement,
+            outPath: out,
+          },
+        });
+      },
+      target,
+    );
   }
 
   async function doFind() {
-    if (!path || !needle.trim()) return;
+    if (!path) return;
+    const q = needle.trim();
+    if (!q) {
+      setFindHits([]);
+      setStatus(t(locale, "findNeedQuery"));
+      return;
+    }
     await withWork("find", async () => {
-      const hits = await invoke<SearchHit[]>("pdf_search_page", {
-        path,
-        page,
-        needle,
-      });
-      setFindHits(hits);
-      setStatus(`${hits.length} ${t(locale, "hits")}`);
+      const src = pathRef.current || path;
+      const found = await findHitsFrom(src, pageRef.current);
+      if (!found) {
+        setFindHits([]);
+        setStatus(`0 ${t(locale, "hits")}`);
+        return;
+      }
+      if (found.page !== pageRef.current) {
+        await refresh(src, found.page);
+      }
+      setFindHits(found.hits);
+      setStatus(
+        `${found.hits.length} ${t(locale, "hits")} · ${t(locale, "page")} ${found.page + 1}`,
+      );
     });
   }
 
   async function doHighlight() {
     if (!path) return;
+    const rects = selectedWords.map((w) => ({
+      x0: Math.min(w.x0, w.x1),
+      y0: Math.min(w.y0, w.y1),
+      x1: Math.max(w.x0, w.x1),
+      y1: Math.max(w.y0, w.y1),
+    }));
+    if (!rects.length && !needle.trim()) {
+      setStatus(t(locale, "highlightNeedTarget"));
+      return;
+    }
     await applyMutation("highlight", async (out) => {
       await invoke("pdf_annotate_highlight", {
-        req: { path: pathRef.current || path, page, needle, outPath: out },
+        req: {
+          path: pathRef.current || path,
+          page: pageRef.current,
+          needle: needle.trim(),
+          rects,
+          outPath: out,
+        },
       });
     });
   }
@@ -1798,6 +1911,7 @@ function App() {
 
   function cancelSignaturePlace() {
     setPlaceMode((m) => (m === "signature" ? "none" : m));
+    sigDragRef.current = null;
     setSigDrag(null);
     setActiveSignature(null);
     setSigAspect(0);
@@ -1877,31 +1991,49 @@ function App() {
   function onPointerDown(e: React.PointerEvent) {
     if (pinchActiveRef.current) return;
     if (textBox) return;
+    gestureDoneRef.current = false;
     if (placeMode === "text") {
       e.preventDefault();
       const pt = clientToPdf(e.clientX, e.clientY);
       if (!pt) return;
-      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-      setTextDrag({ x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] });
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      } catch {
+        /* capture is optional; window tracking continues the drag */
+      }
+      const next = { x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] };
+      textDragRef.current = next;
+      setTextDrag(next);
       return;
     }
     if (placeMode === "signature") {
       e.preventDefault();
       const pt = clientToPdf(e.clientX, e.clientY);
       if (!pt) return;
-      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-      setSigDrag({ x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] });
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      } catch {
+        /* capture is optional */
+      }
+      const next = { x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] };
+      sigDragRef.current = next;
+      setSigDrag(next);
       return;
     }
     if (placeMode === "image") {
       e.preventDefault();
+      gestureDoneRef.current = true;
       placeImageAt(e.clientX, e.clientY).catch((err) => setStatus(String(err)));
       return;
     }
     if (drawMode) {
       const pt = clientToPdf(e.clientX, e.clientY);
       if (!pt) return;
-      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      } catch {
+        /* capture is optional */
+      }
       drawingRef.current = true;
       strokeRef.current = [pt];
       setStroke([pt]);
@@ -1910,38 +2042,58 @@ function App() {
     // Idle: drag to select PDF text.
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    setSelectDrag({ x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] });
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    } catch {
+      /* capture is optional */
+    }
+    const next = { x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] };
+    selectDragRef.current = next;
+    setSelectDrag(next);
     setSelectedWords([]);
   }
 
-  function onPointerMove(e: React.PointerEvent) {
+  function onPointerMoveAt(clientX: number, clientY: number) {
     if (pinchActiveRef.current) return;
-    if (textDrag) {
-      const pt = clientToPdf(e.clientX, e.clientY);
+    const textDragNow = textDragRef.current;
+    if (textDragNow) {
+      const pt = clientToPdf(clientX, clientY);
       if (!pt) return;
-      setTextDrag((d) => (d ? { ...d, x1: pt[0], y1: pt[1] } : d));
+      const next = { ...textDragNow, x1: pt[0], y1: pt[1] };
+      textDragRef.current = next;
+      setTextDrag(next);
       return;
     }
-    if (sigDrag) {
-      const pt = clientToPdf(e.clientX, e.clientY);
+    const sigDragNow = sigDragRef.current;
+    if (sigDragNow) {
+      const pt = clientToPdf(clientX, clientY);
       if (!pt) return;
-      setSigDrag((d) => (d ? { ...d, x1: pt[0], y1: pt[1] } : d));
+      const next = { ...sigDragNow, x1: pt[0], y1: pt[1] };
+      sigDragRef.current = next;
+      setSigDrag(next);
       return;
     }
-    if (selectDrag) {
-      const pt = clientToPdf(e.clientX, e.clientY);
+    const selectDragNow = selectDragRef.current;
+    if (selectDragNow) {
+      const pt = clientToPdf(clientX, clientY);
       if (!pt) return;
-      const next = { ...selectDrag, x1: pt[0], y1: pt[1] };
+      const next = { ...selectDragNow, x1: pt[0], y1: pt[1] };
+      selectDragRef.current = next;
       setSelectDrag(next);
       setSelectedWords(wordsInRect(next));
       return;
     }
     if (!drawMode || !drawingRef.current || placeMode !== "none") return;
-    const pt = clientToPdf(e.clientX, e.clientY);
+    const pt = clientToPdf(clientX, clientY);
     if (!pt) return;
+    const last = strokeRef.current[strokeRef.current.length - 1];
+    if (last && last[0] === pt[0] && last[1] === pt[1]) return;
     strokeRef.current = [...strokeRef.current, pt];
     setStroke(strokeRef.current);
+  }
+
+  function onPointerMove(e: React.PointerEvent) {
+    onPointerMoveAt(e.clientX, e.clientY);
   }
 
   function clearInkPreview() {
@@ -2020,10 +2172,22 @@ function App() {
       });
   }
 
-  function finishInkStroke() {
+  function finishInkStroke(end?: [number, number]) {
     if (!drawingRef.current) return;
     drawingRef.current = false;
-    const finished = strokeRef.current;
+    let finished = strokeRef.current;
+    if (end) {
+      const last = finished[finished.length - 1];
+      if (!last || last[0] !== end[0] || last[1] !== end[1]) {
+        finished = [...finished, end];
+      }
+    }
+    if (finished.length === 1) {
+      finished = [
+        finished[0],
+        [finished[0][0] + 0.6, finished[0][1] + 0.6],
+      ];
+    }
     strokeRef.current = [];
     setStroke([]);
     if (finished.length < 2) return;
@@ -2037,9 +2201,15 @@ function App() {
     queueInkCommit(id, finished, pageRef.current);
   }
 
-  function onPointerUp() {
+  function onPointerUp(endX?: number, endY?: number) {
     if (pinchActiveRef.current) return;
+    if (gestureDoneRef.current) return;
+    gestureDoneRef.current = true;
+    const textDrag = textDragRef.current;
+    const sigDrag = sigDragRef.current;
+    const selectDrag = selectDragRef.current;
     if (textDrag) {
+      textDragRef.current = null;
       let box = normalizePdfRect(
         textDrag.x0,
         textDrag.y0,
@@ -2063,11 +2233,13 @@ function App() {
       if (box.w < 24 || box.h < 12) {
         box = { x: sigDrag.x0, y: sigDrag.y0, w: 160, h: 48 };
       }
+      sigDragRef.current = null;
       setSigDrag(null);
       placeSignatureBox(box).catch((err) => setStatus(String(err)));
       return;
     }
     if (selectDrag) {
+      selectDragRef.current = null;
       const box = normalizePdfRect(
         selectDrag.x0,
         selectDrag.y0,
@@ -2097,7 +2269,9 @@ function App() {
       return;
     }
     if (drawMode) {
-      finishInkStroke();
+      const end =
+        endX != null && endY != null ? clientToPdf(endX, endY) ?? undefined : undefined;
+      finishInkStroke(end);
       return;
     }
     drawingRef.current = false;
@@ -2324,6 +2498,40 @@ function App() {
     pane.addEventListener("wheel", onWheel, { passive: false });
     return () => pane.removeEventListener("wheel", onWheel);
   }, [render]);
+
+  pointerApiRef.current = {
+    move: onPointerMoveAt,
+    up: (x, y) => onPointerUp(x, y),
+  };
+
+  useEffect(() => {
+    const onMove = (ev: PointerEvent) => {
+      const frame = frameRef.current;
+      if (frame && ev.target instanceof Node && frame.contains(ev.target)) return;
+      if (
+        !drawingRef.current &&
+        !textDragRef.current &&
+        !sigDragRef.current &&
+        !selectDragRef.current
+      ) {
+        return;
+      }
+      pointerApiRef.current.move(ev.clientX, ev.clientY);
+    };
+    const onUp = (ev: PointerEvent) => {
+      const frame = frameRef.current;
+      if (frame && ev.target instanceof Node && frame.contains(ev.target)) return;
+      pointerApiRef.current.up(ev.clientX, ev.clientY);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, []);
 
   async function commitFreehand() {
     if (!pathRef.current) return;
@@ -2675,11 +2883,13 @@ function App() {
   }
 
   async function goPage(next: number) {
-    if (!path) return;
+    if (!pathRef.current && !path) return;
     setBusy(true);
     try {
+      if (drawingRef.current) finishInkStroke();
+      await drainInkQueue();
       clearInkPreview();
-      await refresh(path, next);
+      await refresh(pathRef.current || path, next);
     } catch (e) {
       setStatus(String(e));
     } finally {
@@ -3692,13 +3902,9 @@ function App() {
             }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
+            onPointerUp={(e) => onPointerUp(e.clientX, e.clientY)}
+            onPointerCancel={(e) => onPointerUp(e.clientX, e.clientY)}
             onDoubleClick={onPageDoubleClick}
-            onPointerLeave={() => {
-              // Don't auto-commit text/signature box drags when the pointer
-              // leaves the page (easy to do while sizing). Ink strokes still end.
-              if (!textDrag && !sigDrag) onPointerUp();
-            }}
           >
             <img
               className="page-image"
@@ -3710,8 +3916,18 @@ function App() {
                 height: render.height * zoom,
                 maxWidth: "none",
               }}
-              src={`data:image/png;base64,${render.pngBase64}`}
+              src={pageImageSrc(render)}
               draggable={false}
+              onError={() => {
+                if (!render.pngPath || !pathRef.current) return;
+                void invoke<PageRender>("pdf_render_page", {
+                  path: pathRef.current,
+                  page: pageRef.current,
+                  dpi: RENDER_DPI,
+                })
+                  .then(setRender)
+                  .catch(() => undefined);
+              }}
             />
             <svg
               className="overlay"

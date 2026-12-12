@@ -151,6 +151,24 @@ fn ensure_pdf_config(dir: &Path) -> Result<(), OcrError> {
     Ok(())
 }
 
+fn download_failed_recently(dir: &Path) -> bool {
+    let marker = dir.join(".download-failed");
+    let Ok(meta) = std::fs::metadata(&marker) else {
+        return false;
+    };
+    let Ok(modified) = meta.modified() else {
+        return true;
+    };
+    modified
+        .elapsed()
+        .map(|age| age.as_secs() < 60 * 60)
+        .unwrap_or(true)
+}
+
+fn mark_download_failed(dir: &Path) {
+    let _ = std::fs::write(dir.join(".download-failed"), b"failed\n");
+}
+
 fn ensure_lang(dir: &Path, lang: &str) -> Result<(), OcrError> {
     let dest = dir.join(format!("{lang}.traineddata"));
     if dest.exists() {
@@ -163,18 +181,34 @@ fn ensure_lang(dir: &Path, lang: &str) -> Result<(), OcrError> {
             return Ok(());
         }
     }
+    if download_failed_recently(dir) {
+        return Err(OcrError::Message(format!(
+            "OCR language pack {lang} is not installed; download was skipped after a recent failure"
+        )));
+    }
     // Official tessdata_fast from GitHub (Apache-2.0 / upstream tessdata terms)
     let url = format!(
         "https://github.com/tesseract-ocr/tessdata_fast/raw/main/{lang}.traineddata"
     );
-    download_file(&url, &dest)?;
+    if let Err(err) = download_file(&url, &dest) {
+        mark_download_failed(dir);
+        return Err(err);
+    }
+    let _ = std::fs::remove_file(dir.join(".download-failed"));
     Ok(())
 }
 
 fn download_file(url: &str, dest: &Path) -> Result<(), OcrError> {
     // Prefer curl for binary reliability without adding reqwest to the app yet.
     let status = Command::new("curl")
-        .args(["-fsSL", "-o"])
+        .args([
+            "--connect-timeout",
+            "8",
+            "--max-time",
+            "25",
+            "-fsSL",
+            "-o",
+        ])
         .arg(dest)
         .arg(url)
         .status()

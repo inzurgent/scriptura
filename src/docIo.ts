@@ -89,12 +89,13 @@ export async function exportWorkingCopy(
 /** Materialize a list of image picker results for images→PDF. */
 export async function materializeImages(paths: string[]): Promise<string[]> {
   const out: string[] = [];
-  const work = await ensureWorkDir();
+  let work: string | null = null;
   for (const p of paths) {
     if (!isUriPath(p)) {
       out.push(p);
       continue;
     }
+    if (!work) work = await ensureWorkDir();
     let ext = "img";
     try {
       const base = await basename(p);

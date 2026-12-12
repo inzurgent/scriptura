@@ -104,7 +104,14 @@ fn normalize_fs_path(raw: &str) -> Result<String, String> {
             path = path[1..].to_string();
         }
     }
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        path = rest.to_string();
+    }
     Ok(path)
+}
+
+fn pdf_path(raw: &str) -> Result<String, String> {
+    normalize_fs_path(raw)
 }
 
 /// Turn a DnD PDF payload into a local path (must end in `.pdf`).
@@ -199,31 +206,56 @@ fn app_info() -> AppInfo {
 
 #[tauri::command]
 fn pdf_page_count(path: String) -> Result<u32, String> {
+    let path = pdf_path(&path)?;
     pdf::page_count(&path).map_err(err_str)
 }
 
 #[tauri::command]
 fn pdf_page_text(path: String, page: u32) -> Result<String, String> {
+    let path = pdf_path(&path)?;
     pdf::page_text(&path, page).map_err(err_str)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn pdf_search_page(path: String, page: u32, needle: String) -> Result<Vec<SearchHit>, String> {
-    pdf::search_page(&path, page, &needle).map_err(err_str)
+    let path = pdf_path(&path)?;
+    pdf::search_page(&path, page, needle.trim()).map_err(err_str)
 }
 
-#[tauri::command]
-fn pdf_render_page(path: String, page: u32, dpi: Option<f32>) -> Result<PageRender, String> {
-    pdf::render_page(&path, page, dpi.unwrap_or(144.0)).map_err(err_str)
+#[tauri::command(async)]
+fn pdf_render_page(
+    path: String,
+    page: u32,
+    dpi: Option<f32>,
+    preview: Option<bool>,
+) -> Result<PageRender, String> {
+    let path = pdf_path(&path)?;
+    let dpi = dpi.unwrap_or(144.0);
+    if preview.unwrap_or(false) {
+        if let Ok(dir) = scan::app_work_dir() {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let out = dir.join(format!("render-{}-{stamp}.png", std::process::id()));
+            if let Ok(rendered) = pdf::render_page_preview(&path, page, dpi, &out) {
+                return Ok(rendered);
+            }
+        }
+    }
+    pdf::render_page(&path, page, dpi).map_err(err_str)
 }
 
-#[tauri::command]
-fn pdf_edit_text(req: EditTextRequest) -> Result<(), String> {
+#[tauri::command(async)]
+fn pdf_edit_text(mut req: EditTextRequest) -> Result<(), String> {
+    req.path = pdf_path(&req.path)?;
+    req.out_path = pdf_path(&req.out_path)?;
     pdf::edit_text_run(&req).map_err(err_str)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn pdf_page_words(path: String, page: u32) -> Result<Vec<TextHit>, String> {
+    let path = pdf_path(&path)?;
     pdf::page_words(&path, page).map_err(err_str)
 }
 
@@ -234,11 +266,14 @@ fn pdf_hit_test_text(
     x: f32,
     y: f32,
 ) -> Result<Option<TextHit>, String> {
+    let path = pdf_path(&path)?;
     pdf::hit_test_text(&path, page, x, y).map_err(err_str)
 }
 
 #[tauri::command]
-fn pdf_replace_text_at(req: ReplaceTextAtRequest) -> Result<(), String> {
+fn pdf_replace_text_at(mut req: ReplaceTextAtRequest) -> Result<(), String> {
+    req.path = pdf_path(&req.path)?;
+    req.out_path = pdf_path(&req.out_path)?;
     pdf::replace_text_at(&req).map_err(err_str)
 }
 
@@ -260,22 +295,30 @@ fn pdf_page_ops(mut req: PageOpsRequest) -> Result<u32, String> {
 }
 
 #[tauri::command]
-fn pdf_annotate_highlight(req: AnnotHighlightRequest) -> Result<(), String> {
+fn pdf_annotate_highlight(mut req: AnnotHighlightRequest) -> Result<(), String> {
+    req.path = pdf_path(&req.path)?;
+    req.out_path = pdf_path(&req.out_path)?;
     pdf::annotate_highlight(&req).map_err(err_str)
 }
 
 #[tauri::command]
-fn pdf_annotate_note(req: AnnotNoteRequest) -> Result<(), String> {
+fn pdf_annotate_note(mut req: AnnotNoteRequest) -> Result<(), String> {
+    req.path = pdf_path(&req.path)?;
+    req.out_path = pdf_path(&req.out_path)?;
     pdf::annotate_note(&req).map_err(err_str)
 }
 
 #[tauri::command]
-fn pdf_annotate_ink(req: AnnotInkRequest) -> Result<(), String> {
+fn pdf_annotate_ink(mut req: AnnotInkRequest) -> Result<(), String> {
+    req.path = pdf_path(&req.path)?;
+    req.out_path = pdf_path(&req.out_path)?;
     pdf::annotate_ink(&req).map_err(err_str)
 }
 
 #[tauri::command]
-fn pdf_insert_text(req: InsertTextRequest) -> Result<(), String> {
+fn pdf_insert_text(mut req: InsertTextRequest) -> Result<(), String> {
+    req.path = pdf_path(&req.path)?;
+    req.out_path = pdf_path(&req.out_path)?;
     pdf::insert_text(&req).map_err(err_str)
 }
 
@@ -288,12 +331,16 @@ fn pdf_insert_image(mut req: InsertImageRequest) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn pdf_insert_blank_page(req: InsertBlankPageRequest) -> Result<u32, String> {
+fn pdf_insert_blank_page(mut req: InsertBlankPageRequest) -> Result<u32, String> {
+    req.path = pdf_path(&req.path)?;
+    req.out_path = pdf_path(&req.out_path)?;
     pdf::insert_blank_page(&req).map_err(err_str)
 }
 
 #[tauri::command]
 fn fs_copy(from: String, to: String) -> Result<(), String> {
+    let from = pdf_path(&from)?;
+    let to = pdf_path(&to)?;
     if from == to {
         return Ok(());
     }

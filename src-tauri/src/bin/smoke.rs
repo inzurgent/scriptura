@@ -13,6 +13,54 @@ fn fixtures_root() -> PathBuf {
         })
 }
 
+fn changed_pixel_box(before: &str, after: &str) -> (usize, usize, usize, usize) {
+    use mupdf::{Colorspace, Matrix};
+    let render = |path: &str| {
+        let doc = mupdf::pdf::PdfDocument::open(path).expect("open for pixel box");
+        let page = doc.load_page(0).expect("page for pixel box");
+        page.to_pixmap(
+            &Matrix::new_scale(1.0, 1.0),
+            &Colorspace::device_rgb(),
+            false,
+            true,
+        )
+        .expect("pixmap for pixel box")
+    };
+    let a = render(before);
+    let b = render(after);
+    let w = b.width() as usize;
+    let h = b.height() as usize;
+    let n = b.n() as usize;
+    let sa = a.samples();
+    let sb = b.samples();
+    let mut minx = w;
+    let mut miny = h;
+    let mut maxx = 0usize;
+    let mut maxy = 0usize;
+    let mut count = 0usize;
+    for y in 0..h.min(a.height() as usize) {
+        for x in 0..w.min(a.width() as usize) {
+            let i = (y * w + x) * n;
+            if i + 2 >= sa.len() || i + 2 >= sb.len() {
+                continue;
+            }
+            let diff = sa[i].abs_diff(sb[i]) as u16
+                + sa[i + 1].abs_diff(sb[i + 1]) as u16
+                + sa[i + 2].abs_diff(sb[i + 2]) as u16;
+            if diff < 24 {
+                continue;
+            }
+            count += 1;
+            minx = minx.min(x);
+            miny = miny.min(y);
+            maxx = maxx.max(x);
+            maxy = maxy.max(y);
+        }
+    }
+    assert!(count > 20, "image placement changed too few pixels");
+    (minx, miny, maxx, maxy)
+}
+
 fn out_dir() -> PathBuf {
     let p = PathBuf::from("/tmp/scriptura-smoke");
     let _ = std::fs::create_dir_all(&p);
@@ -58,6 +106,25 @@ fn main() -> ExitCode {
         text.contains("exactly what he believes"),
         "edit missing in text: {text}"
     );
+    let replaced_all = out.join("replaced-all.pdf");
+    scriptura_lib_smoke::edit(
+        letter.to_str().unwrap(),
+        0,
+        "thinketh",
+        "believes",
+        replaced_all.to_str().unwrap(),
+    )
+    .expect("replace all");
+    let replaced_text =
+        scriptura_lib_smoke::text(replaced_all.to_str().unwrap(), 0).expect("replaced text");
+    assert!(
+        !replaced_text.to_lowercase().contains("thinketh"),
+        "replace left a later match: {replaced_text}"
+    );
+    assert!(
+        replaced_text.to_lowercase().matches("believes").count() >= 2,
+        "replace did not write every match: {replaced_text}"
+    );
     println!("edit ok");
 
     let hl = out.join("highlight.pdf");
@@ -68,6 +135,45 @@ fn main() -> ExitCode {
         hl.to_str().unwrap(),
     )
     .expect("highlight");
+    let before_hl = scriptura_lib_smoke::render(letter.to_str().unwrap(), 0, 72.0)
+        .expect("render before highlight");
+    let after_hl = scriptura_lib_smoke::render(hl.to_str().unwrap(), 0, 72.0)
+        .expect("render highlight");
+    assert_ne!(
+        before_hl.2, after_hl.2,
+        "highlight did not change the rendered page"
+    );
+    let hl_saved = out.join("highlight-saved.pdf");
+    std::fs::copy(&hl, &hl_saved).expect("copy highlight for save");
+    let after_save = scriptura_lib_smoke::render(hl_saved.to_str().unwrap(), 0, 72.0)
+        .expect("render saved highlight");
+    assert_eq!(
+        after_hl.2, after_save.2,
+        "highlight changed after save copy and re-render"
+    );
+    let words = scriptura_lib_smoke::page_word_boxes(letter.to_str().unwrap(), 0)
+        .expect("word boxes");
+    let thinketh = words
+        .iter()
+        .find(|w| w.0.contains("thinketh"))
+        .expect("thinketh word");
+    let hl_sel = out.join("highlight-selection.pdf");
+    scriptura_lib_smoke::highlight_rects(
+        letter.to_str().unwrap(),
+        0,
+        thinketh.1,
+        thinketh.2,
+        thinketh.3,
+        thinketh.4,
+        hl_sel.to_str().unwrap(),
+    )
+    .expect("highlight selection");
+    let after_sel = scriptura_lib_smoke::render(hl_sel.to_str().unwrap(), 0, 72.0)
+        .expect("render selection highlight");
+    assert_ne!(
+        before_hl.2, after_sel.2,
+        "selection highlight did not change the rendered page"
+    );
     println!("highlight ok");
 
     let note = out.join("note.pdf");
@@ -380,7 +486,36 @@ fn main() -> ExitCode {
     .expect("insert_image");
     let _ = scriptura_lib_smoke::render(inserted_img.to_str().unwrap(), 0, 96.0)
         .expect("render insert_image");
-    println!("insert_image ok");
+    let img_box = changed_pixel_box(letter.to_str().unwrap(), inserted_img.to_str().unwrap());
+    assert!(
+        img_box.1 < 460 && img_box.3 > 380,
+        "inserted image missed the requested top-origin box: {img_box:?}"
+    );
+    assert!(
+        img_box.1 < 500,
+        "inserted image landed on the mirrored side of the page: {img_box:?}"
+    );
+    let rotated = out.join("insert-image-rot.pdf");
+    scriptura_lib_smoke::rotate(letter.to_str().unwrap(), rotated.to_str().unwrap(), 0, 90)
+        .expect("rotate for image");
+    let rotated_img = out.join("insert-image-rot-placed.pdf");
+    scriptura_lib_smoke::insert_image(
+        rotated.to_str().unwrap(),
+        0,
+        img1.to_str().unwrap(),
+        72.0,
+        72.0,
+        Some(120.0),
+        Some(40.0),
+        rotated_img.to_str().unwrap(),
+    )
+    .expect("insert image on rotated page");
+    let rot_box = changed_pixel_box(rotated.to_str().unwrap(), rotated_img.to_str().unwrap());
+    assert!(
+        rot_box.0 < 120 && rot_box.1 < 130 && rot_box.2 > 70 && rot_box.3 > 70,
+        "rotated-page image missed the drag box: {rot_box:?}"
+    );
+    println!("insert_image ok {img_box:?} rotated {rot_box:?}");
 
     let blanked = out.join("blank-page.pdf");
     let before = scriptura_lib_smoke::page_count(pages_a.to_str().unwrap()).expect("pages_a count");
@@ -499,6 +634,25 @@ mod scriptura_lib_smoke {
             path: path.into(),
             page,
             needle: needle.into(),
+            rects: Vec::new(),
+            out_path: out.into(),
+        })
+        .map_err(|e| e.to_string())
+    }
+    pub fn highlight_rects(
+        path: &str,
+        page: u32,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        out: &str,
+    ) -> Result<(), String> {
+        pdf::annotate_highlight(&AnnotHighlightRequest {
+            path: path.into(),
+            page,
+            needle: String::new(),
+            rects: vec![PdfRect { x0, y0, x1, y1 }],
             out_path: out.into(),
         })
         .map_err(|e| e.to_string())
@@ -574,6 +728,16 @@ mod scriptura_lib_smoke {
             out_path: out.into(),
         })
         .map_err(|e| e.to_string())
+    }
+    pub fn page_word_boxes(
+        path: &str,
+        page: u32,
+    ) -> Result<Vec<(String, f32, f32, f32, f32)>, String> {
+        Ok(pdf::page_words(path, page)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|w| (w.text, w.x0, w.y0, w.x1, w.y1))
+            .collect())
     }
     pub fn page_words(path: &str, page: u32) -> Result<Vec<String>, String> {
         pdf::page_words(path, page)

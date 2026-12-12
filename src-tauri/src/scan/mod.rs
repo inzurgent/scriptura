@@ -1058,7 +1058,9 @@ pub fn cleanup_work_scan_leftovers(keep: Option<&Path>) -> Result<u32, ScanError
             for ent in rd.flatten() {
                 let name = ent.file_name();
                 let name = name.to_string_lossy();
-                if !(name.starts_with("scan-") && name.ends_with(".pdf")) {
+                let stale_scan = name.starts_with("scan-") && name.ends_with(".pdf");
+                let stale_render = name.starts_with("render-") && name.ends_with(".png");
+                if !stale_scan && !stale_render {
                     continue;
                 }
                 let path = ent.path();
