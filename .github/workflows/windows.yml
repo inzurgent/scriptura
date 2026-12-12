@@ -87,10 +87,11 @@ jobs:
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: "Scriptura ${{ steps.tag.outputs.name }}"
           releaseBody: |
-            Unified Scriptura release — Flatpak, Windows NSIS, and Linux AppImage assets.
+            Scriptura 0.1.9 for Linux, Windows, and Android.
 
-            See the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}) Assets for each platform.
-            Prefer keeping Flatpak attached manually (or via packaging/flatpak/build.sh) alongside CI-built Windows/AppImage.
+            Live zoom moves by 1% on the toolbar buttons, Ctrl+=, Ctrl+-, and Ctrl+mouse wheel. Undo and Redo are on the shared toolbar. These controls are the same on Linux, Windows, and Android.
+
+            Windows installer: `Scriptura_0.1.9_x64-setup.exe` on the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}).
           releaseDraft: false
           prerelease: false
           args: --bundles nsis

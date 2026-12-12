@@ -140,6 +140,16 @@ body {
   flex: 0 1 auto;
 }
 
+/* Undo / Redo stay on the file strip, including narrow Android widths. */
+.topbar-history {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--chrome-gap);
+  visibility: visible;
+}
+
 .topbar-view {
   flex: 1 1 auto;
   gap: 0.55rem;
@@ -358,9 +368,11 @@ button.btn-icon {
 
 .zoom-bar {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--chrome-gap);
+  visibility: visible;
 }
 
 .zoom-pct {
@@ -740,5 +752,24 @@ button.btn-secondary {
   .path-hint {
     max-width: 100%;
     text-align: left;
+  }
+
+  .topbar-file,
+  .topbar-view,
+  .topbar-history,
+  .zoom-bar {
+    display: flex;
+    flex-wrap: wrap;
+    visibility: visible;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 520px) {
+  .topbar-history,
+  .zoom-bar {
+    display: flex;
+    flex-wrap: wrap;
+    visibility: visible;
   }
 }

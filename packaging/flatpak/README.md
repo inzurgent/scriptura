@@ -12,8 +12,8 @@ Runtime: **GNOME 49** (Freedesktop 25.08)
 
 ## Download
 
-**Current:** [`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4) (Flatpak + Windows + AppImage)  
-Previous: [`v0.1.3`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.3).
+**Current:** [`v0.1.9`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.9) (Flatpak + AppImage + Windows + Android), with 1% zoom steps and Undo / Redo.  
+Previous Linux packages: [`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4).
 
 ### Required reinstall (finish-args do not update in place)
 
@@ -21,7 +21,7 @@ Previous: [`v0.1.3`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.3)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/v0.1.4/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.9/org.scriptura.Scriptura.flatpak
 
 # REQUIRED — clear overrides + remove old build so new finish-args apply
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true

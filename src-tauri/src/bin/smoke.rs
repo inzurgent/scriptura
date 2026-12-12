@@ -92,6 +92,34 @@ fn main() -> ExitCode {
     .expect("ink");
     println!("ink ok");
 
+    // A second freehand commit must keep the first stroke in the saved file.
+    let ink2 = out.join("ink2.pdf");
+    scriptura_lib_smoke::ink(
+        ink.to_str().unwrap(),
+        0,
+        vec![vec![[120.0, 320.0], [220.0, 360.0], [300.0, 330.0]]],
+        ink2.to_str().unwrap(),
+    )
+    .expect("ink second stroke");
+    let ink_once = scriptura_lib_smoke::render(ink.to_str().unwrap(), 0, 72.0)
+        .expect("render ink");
+    let ink_twice = scriptura_lib_smoke::render(ink2.to_str().unwrap(), 0, 72.0)
+        .expect("render ink2");
+    assert_ne!(
+        ink_once.2, ink_twice.2,
+        "second ink stroke did not change the rendered page"
+    );
+    let reopened = out.join("ink-reopen.pdf");
+    std::fs::copy(&ink2, &reopened).expect("copy ink for reopen");
+    let ink_reopen =
+        scriptura_lib_smoke::render(reopened.to_str().unwrap(), 0, 72.0)
+            .expect("render reopened ink");
+    assert_eq!(
+        ink_twice.2, ink_reopen.2,
+        "ink strokes changed after save/reopen copy"
+    );
+    println!("ink accumulate ok");
+
     let merged = out.join("merged.pdf");
     let pages = scriptura_lib_smoke::merge(
         &[
@@ -117,6 +145,10 @@ fn main() -> ExitCode {
     assert_eq!(ip, 2);
 
     let rotated = out.join("rotated.pdf");
+    let before = scriptura_lib_smoke::render(pages_a.to_str().unwrap(), 0, 72.0)
+        .expect("render before rotate");
+    let before_rot =
+        scriptura_lib_smoke::page_rotation(pages_a.to_str().unwrap(), 0).expect("rotation before");
     scriptura_lib_smoke::rotate(
         pages_a.to_str().unwrap(),
         rotated.to_str().unwrap(),
@@ -124,7 +156,64 @@ fn main() -> ExitCode {
         90,
     )
     .expect("rotate");
-    println!("rotate ok");
+    let after_rot =
+        scriptura_lib_smoke::page_rotation(rotated.to_str().unwrap(), 0).expect("rotation after");
+    assert_eq!(
+        after_rot,
+        (before_rot + 90).rem_euclid(360),
+        "rotate must write /Rotate, before={before_rot} after={after_rot}"
+    );
+    let page1_rot =
+        scriptura_lib_smoke::page_rotation(rotated.to_str().unwrap(), 1).expect("page 1 rotation");
+    let page1_before =
+        scriptura_lib_smoke::page_rotation(pages_a.to_str().unwrap(), 1).expect("page 1 before");
+    assert_eq!(page1_rot, page1_before, "rotating page 0 changed page 1");
+    let after = scriptura_lib_smoke::render(rotated.to_str().unwrap(), 0, 72.0)
+        .expect("render after rotate");
+    assert_eq!(
+        (after.0, after.1),
+        (before.1, before.0),
+        "90° rotate must swap render size, before {}x{} after {}x{}",
+        before.0,
+        before.1,
+        after.0,
+        after.1
+    );
+    let rotated_reopen = out.join("rotated-reopen.pdf");
+    std::fs::copy(&rotated, &rotated_reopen).expect("copy rotated pdf");
+    let reopened_rot = scriptura_lib_smoke::page_rotation(rotated_reopen.to_str().unwrap(), 0)
+        .expect("rotation after reopen");
+    assert_eq!(reopened_rot, after_rot, "/Rotate changed after reopen copy");
+    let reopened = scriptura_lib_smoke::render(rotated_reopen.to_str().unwrap(), 0, 72.0)
+        .expect("render reopened rotation");
+    assert_eq!(
+        (reopened.0, reopened.1),
+        (after.0, after.1),
+        "reopened render size changed"
+    );
+    assert_eq!(reopened.2, after.2, "reopened render changed");
+    let rotated_left = out.join("rotated-left.pdf");
+    scriptura_lib_smoke::rotate(
+        rotated.to_str().unwrap(),
+        rotated_left.to_str().unwrap(),
+        0,
+        -90,
+    )
+    .expect("rotate left");
+    let left_rot = scriptura_lib_smoke::page_rotation(rotated_left.to_str().unwrap(), 0)
+        .expect("rotation after left");
+    assert_eq!(left_rot, before_rot, "rotate left did not undo /Rotate");
+    let left_render = scriptura_lib_smoke::render(rotated_left.to_str().unwrap(), 0, 72.0)
+        .expect("render after rotate left");
+    assert_eq!(
+        (left_render.0, left_render.1),
+        (before.0, before.1),
+        "rotate left must restore render size"
+    );
+    println!(
+        "rotate ok /Rotate {before_rot}->{after_rot} render {}x{} -> {}x{}",
+        before.0, before.1, after.0, after.1
+    );
 
     let inserted_text = out.join("insert-text.pdf");
     scriptura_lib_smoke::insert_text(
@@ -446,6 +535,9 @@ mod scriptura_lib_smoke {
     }
     pub fn images(images: &[String], out: &str) -> Result<u32, String> {
         pdf::images_to_pdf(images, out).map_err(|e| e.to_string())
+    }
+    pub fn page_rotation(path: &str, page: u32) -> Result<i32, String> {
+        pdf::page_rotation(path, page).map_err(|e| e.to_string())
     }
     pub fn rotate(path: &str, out: &str, page: u32, deg: i32) -> Result<u32, String> {
         pdf::apply_page_ops(&PageOpsRequest {

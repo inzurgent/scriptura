@@ -20,6 +20,8 @@ struct AppInfo {
     version: &'static str,
     license: &'static str,
     pdf_engine: bool,
+    /// OS name (`linux` / `windows` / `android` / …) for UI gating.
+    platform: &'static str,
     engines: Engines,
 }
 
@@ -127,6 +129,9 @@ fn path_is_readable_pdf(path: &std::path::Path) -> bool {
 /// portal FileTransfer keys). With `--filesystem=host` those open directly.
 /// If the host path is mounted under `/run/host`, try that fallback. As a last
 /// resort in Flatpak, copy into the app cache so MuPDF can open it.
+///
+/// Android: content:// / SAF picks are materialized in the frontend (`docIo.ts`);
+/// drop paths that are not already readable fail with a short hint.
 #[tauri::command]
 fn resolve_dropped_path(path: String) -> Result<String, String> {
     let normalized = normalize_dropped_path(&path)?;
@@ -135,28 +140,36 @@ fn resolve_dropped_path(path: String) -> Result<String, String> {
         return Ok(direct.to_string_lossy().into_owned());
     }
 
-    // Some Flatpak setups expose the host tree under /run/host.
-    if normalized.starts_with('/') {
-        let via_run_host = std::path::PathBuf::from("/run/host").join(
-            normalized.trim_start_matches('/'),
-        );
-        if path_is_readable_pdf(&via_run_host) {
-            return Ok(via_run_host.to_string_lossy().into_owned());
+    #[cfg(not(target_os = "android"))]
+    {
+        // Some Flatpak setups expose the host tree under /run/host.
+        if normalized.starts_with('/') {
+            let via_run_host = std::path::PathBuf::from("/run/host").join(
+                normalized.trim_start_matches('/'),
+            );
+            if path_is_readable_pdf(&via_run_host) {
+                return Ok(via_run_host.to_string_lossy().into_owned());
+            }
+        }
+
+        let flatpak = std::env::var_os("FLATPAK_ID").is_some();
+        if flatpak {
+            return Err(format!(
+                "Dropped PDF is not readable in the Flatpak sandbox: {normalized}. \
+                 Reinstall flatpak-bazzite-13+ (needs --filesystem=host), or open via the file dialog."
+            ));
         }
     }
 
-    // Last resort: if we can read the bytes somehow we already returned above.
-    // Copy is only useful when the path is readable but we want an owned copy —
-    // unreachable here. Surface a clear sandbox hint instead.
-    let flatpak = std::env::var_os("FLATPAK_ID").is_some();
-    if flatpak {
-        Err(format!(
-            "Dropped PDF is not readable in the Flatpak sandbox: {normalized}. \
-             Reinstall flatpak-bazzite-13+ (needs --filesystem=host), or open via the file dialog."
-        ))
-    } else {
-        Err(format!("Dropped PDF is not readable: {normalized}"))
+    #[cfg(target_os = "android")]
+    {
+        return Err(format!(
+            "Dropped PDF is not readable on Android: {normalized}. Use Open (SAF document picker)."
+        ));
     }
+
+    #[cfg(not(target_os = "android"))]
+    Err(format!("Dropped PDF is not readable: {normalized}"))
 }
 
 #[tauri::command]
@@ -166,11 +179,20 @@ fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         license: "AGPL-3.0-only",
         pdf_engine: cfg!(feature = "pdf-engine"),
+        platform: std::env::consts::OS,
         engines: Engines {
             pdf: "MuPDF (mupdf 0.8)",
-            ocr: "Tesseract (external; eng+deu via app tessdata)",
+            ocr: if cfg!(target_os = "android") {
+                "OCR deferred on Android"
+            } else {
+                "Tesseract (external; eng+deu via app tessdata)"
+            },
             scan_linux: "SANE via scanimage",
-            scan_windows: "WIA (stub — images→PDF)",
+            scan_windows: if cfg!(target_os = "android") {
+                "Unavailable — use Images → PDF"
+            } else {
+                "WIA (stub — images→PDF)"
+            },
         },
     }
 }
@@ -231,7 +253,9 @@ fn pdf_images_to_pdf(images: Vec<String>, out_path: String) -> Result<u32, Strin
 }
 
 #[tauri::command]
-fn pdf_page_ops(req: PageOpsRequest) -> Result<u32, String> {
+fn pdf_page_ops(mut req: PageOpsRequest) -> Result<u32, String> {
+    req.path = normalize_fs_path(&req.path)?;
+    req.out_path = normalize_fs_path(&req.out_path)?;
     pdf::apply_page_ops(&req).map_err(err_str)
 }
 
@@ -283,17 +307,48 @@ fn fs_copy(from: String, to: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn fs_remove_history(path: String) -> Result<(), String> {
+    let path = normalize_fs_path(&path)?;
+    let file = std::path::Path::new(&path);
+    let name = file
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    if !name.starts_with("hist-") || !name.ends_with(".pdf") {
+        return Err("refusing to remove a non-history file".into());
+    }
+    match std::fs::remove_file(file) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err_str(err)),
+    }
+}
+
+#[tauri::command]
 fn ocr_status() -> TessdataStatus {
     ocr::tessdata_status()
 }
 
 #[tauri::command]
 fn ocr_ensure_packs() -> Result<TessdataStatus, String> {
+    #[cfg(target_os = "android")]
+    {
+        return Err(
+            "OCR is not available on Android yet (no system Tesseract). Use the desktop build for searchable OCR.".into(),
+        );
+    }
+    #[cfg(not(target_os = "android"))]
     ocr::ensure_eng_deu().map_err(err_str)
 }
 
 #[tauri::command]
 fn ocr_make_searchable(req: OcrRequest) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = req;
+        return Err("OCR is not available on Android yet.".into());
+    }
+    #[cfg(not(target_os = "android"))]
     ocr::make_searchable(&req).map_err(err_str)
 }
 
@@ -387,6 +442,31 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .setup(|app| {
+            // Android only: seed data/cache so signatures/work dirs don't need XDG.
+            // Do NOT register plugins here (Android deadlock risk #13990).
+            // Keep desktop paths on existing XDG / dirs crate layout.
+            #[cfg(target_os = "android")]
+            {
+                use tauri::Manager;
+                if let Ok(data) = app.path().app_data_dir() {
+                    let _ = std::fs::create_dir_all(&data);
+                    // SAFETY: single-threaded init before commands run.
+                    unsafe {
+                        std::env::set_var("SCRIPTURA_DATA_DIR", &data);
+                    }
+                }
+                if let Ok(cache) = app.path().app_cache_dir() {
+                    let _ = std::fs::create_dir_all(cache.join("work"));
+                    unsafe {
+                        std::env::set_var("SCRIPTURA_CACHE_DIR", &cache);
+                    }
+                }
+            }
+            let _ = app;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             app_info,
             app_work_dir,
@@ -417,6 +497,7 @@ pub fn run() {
             pdf_insert_image,
             pdf_insert_blank_page,
             fs_copy,
+            fs_remove_history,
             resolve_dropped_path,
             ocr_status,
             ocr_ensure_packs,

@@ -27,17 +27,28 @@ fn map_io(context: &str, e: std::io::Error) -> SignatureError {
 }
 
 pub fn signatures_dir() -> Result<PathBuf, SignatureError> {
-    let dir = if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        if !xdg.is_empty() {
-            PathBuf::from(xdg).join("scriptura").join("signatures")
+    // Android (and optional desktop override): Tauri seeds SCRIPTURA_DATA_DIR
+    // from app.path().app_data_dir() at startup so we don't rely on XDG/dirs.
+    let dir = if let Ok(base) = std::env::var("SCRIPTURA_DATA_DIR") {
+        if !base.is_empty() {
+            PathBuf::from(base).join("signatures")
         } else {
-            fallback_data_dir()?.join("scriptura").join("signatures")
+            desktop_signatures_dir()?
         }
     } else {
-        fallback_data_dir()?.join("scriptura").join("signatures")
+        desktop_signatures_dir()?
     };
     fs::create_dir_all(&dir).map_err(|e| map_io("create signatures dir", e))?;
     Ok(dir)
+}
+
+fn desktop_signatures_dir() -> Result<PathBuf, SignatureError> {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.is_empty() {
+            return Ok(PathBuf::from(xdg).join("scriptura").join("signatures"));
+        }
+    }
+    Ok(fallback_data_dir()?.join("scriptura").join("signatures"))
 }
 
 fn fallback_data_dir() -> Result<PathBuf, SignatureError> {

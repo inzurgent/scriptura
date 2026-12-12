@@ -1,6 +1,6 @@
 [package]
 name = "scriptura"
-version = "0.1.4"
+version = "0.1.9"
 description = "Scriptura — AGPL open-source PDF editor (Linux Flatpak + Windows)"
 authors = ["Scriptura contributors"]
 edition = "2021"
@@ -32,6 +32,7 @@ dirs = "6"
 # MuPDF (AGPL). Tesseract stays an external process — do not enable mupdf tesseract feature.
 mupdf = { version = "0.8", default-features = false, features = ["system-fonts", "base14-fonts"], optional = true }
 tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
 
 [features]
 # custom-protocol = production asset:// embed. Without it, even `cargo build --release`
