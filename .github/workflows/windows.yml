@@ -87,10 +87,11 @@ jobs:
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: "Scriptura ${{ steps.tag.outputs.name }}"
           releaseBody: |
-            Unified Scriptura release — Flatpak, Windows NSIS, and Linux AppImage assets.
+            Scriptura 0.1.10 for Windows.
 
-            See the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}) Assets for each platform.
-            Prefer keeping Flatpak attached manually (or via packaging/flatpak/build.sh) alongside CI-built Windows/AppImage.
+            Freehand keeps each stroke, find searches the document, and Replace updates every match on the page. Signatures and inserted images land in the box that was dragged, including after page rotation. Highlight marks the selected words, or the find matches, and stays visible after Save. Document open no longer waits for OCR language packs.
+
+            Windows installer: `Scriptura_0.1.10_x64-setup.exe` on the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}).
           releaseDraft: false
           prerelease: false
           args: --bundles nsis

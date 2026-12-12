@@ -10,15 +10,15 @@ Fast viewing, **real base-content text editing**, page organize, **images→PDF 
 
 ## Download
 
-**Current release:** [**v0.1.4**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4) — Flatpak, Windows NSIS, and Linux AppImage.
+**Current Windows release:** [**v0.1.10**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.10) — Windows NSIS. Freehand keeps multiple strokes, find and replace work across the document, signatures land in the drag box, and highlight stays visible after Save.
 
-Previous: [v0.1.3](https://github.com/inzurgent/scriptura/releases/tag/v0.1.3).
+Previous Windows and multi-platform release: [v0.1.9](https://github.com/inzurgent/scriptura/releases/tag/v0.1.9) — Linux Flatpak and AppImage, Windows NSIS, and an Android debug APK.
 
 ### Flatpak (Bazzite / Linux)
 
 ```bash
 curl -L -o org.scriptura.Scriptura.flatpak \
-  https://github.com/inzurgent/scriptura/releases/download/v0.1.4/org.scriptura.Scriptura.flatpak
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.9/org.scriptura.Scriptura.flatpak
 flatpak override --user --reset org.scriptura.Scriptura 2>/dev/null || true
 flatpak uninstall --user -y org.scriptura.Scriptura || true
 flatpak install --user --bundle ./org.scriptura.Scriptura.flatpak
@@ -29,7 +29,7 @@ Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatp
 
 ### Windows
 
-Download [`Scriptura_0.1.4_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.4/Scriptura_0.1.4_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
+Download [`Scriptura_0.1.10_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.10/Scriptura_0.1.10_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
 
 OCR needs Tesseract on `PATH` (optional). Hardware scanning is Linux-only for now — use Images→PDF. Details: [`packaging/windows/README.md`](./packaging/windows/README.md).
 
@@ -37,12 +37,23 @@ OCR needs Tesseract on `PATH` (optional). Hardware scanning is Linux-only for no
 
 ```bash
 curl -L -o Scriptura.AppImage \
-  https://github.com/inzurgent/scriptura/releases/download/v0.1.4/Scriptura_0.1.4_amd64.AppImage
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.9/Scriptura_0.1.9_amd64.AppImage
 chmod +x Scriptura.AppImage
 ./Scriptura.AppImage
 ```
 
 Details: [`packaging/appimage/README.md`](./packaging/appimage/README.md).
+
+### Android
+
+```bash
+curl -L -o Scriptura_0.1.9_android-debug.apk \
+  https://github.com/inzurgent/scriptura/releases/download/v0.1.9/Scriptura_0.1.9_android-debug.apk
+adb install -r Scriptura_0.1.9_android-debug.apk
+adb shell am start -n org.scriptura.app/.MainActivity
+```
+
+Details: [`packaging/android/README.md`](./packaging/android/README.md).
 
 ## Status
 
@@ -61,6 +72,7 @@ MVP core in progress:
 - [x] Linux AppImage (Tauri via GitHub Actions)
 - [x] Default zoom on open (Fit width / Fit page / 100% / Custom %)
 - [x] Zoom range 1%–400% (toolbar, wheel, Custom default)
+- [x] Live zoom steps by 1% (toolbar, Ctrl+/-, Ctrl+wheel)
 - [x] PDF signatures (draw/import, place, reuse library)
 
 ## Develop

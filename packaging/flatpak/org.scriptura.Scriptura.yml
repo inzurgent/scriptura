@@ -180,4 +180,4 @@ modules:
       # Local git tree (committed files only). build.sh can rewrite to GitHub URL+commit.
       - type: git
         path: ../..
-        branch: main
+        branch: cursor/linux-android-zoom-undo-d4f5

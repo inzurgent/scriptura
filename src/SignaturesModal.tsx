@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { materializeImages } from "./docIo";
 import { t, type Locale } from "./i18n";
 
 export type SignatureInfo = {
@@ -62,6 +63,24 @@ export function SignaturesModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    const onMove = (ev: PointerEvent) => {
+      if (!drawingRef.current) return;
+      if (ev.target === canvasRef.current) return;
+      drawTo(ev.clientX, ev.clientY);
+    };
+    const onUp = () => onDrawUp();
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     setHasInk(false);
     reload().catch(() => undefined);
     requestAnimationFrame(() => {
@@ -86,27 +105,36 @@ export function SignaturesModal({
     setHasInk(false);
   }
 
-  function canvasPos(e: React.PointerEvent<HTMLCanvasElement>) {
-    const c = e.currentTarget;
+  function canvasPosAt(clientX: number, clientY: number) {
+    const c = canvasRef.current;
+    if (!c) return { x: 0, y: 0 };
     const r = c.getBoundingClientRect();
-    const x = ((e.clientX - r.left) / r.width) * c.width;
-    const y = ((e.clientY - r.top) / r.height) * c.height;
+    const x = ((clientX - r.left) / r.width) * c.width;
+    const y = ((clientY - r.top) / r.height) * c.height;
     return { x, y };
   }
 
+  function canvasPos(e: React.PointerEvent<HTMLCanvasElement>) {
+    return canvasPosAt(e.clientX, e.clientY);
+  }
+
   function onDrawDown(e: React.PointerEvent<HTMLCanvasElement>) {
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      /* capture is optional */
+    }
     drawingRef.current = true;
     setDrawing(true);
     lastPt.current = canvasPos(e);
   }
 
-  function onDrawMove(e: React.PointerEvent<HTMLCanvasElement>) {
+  function drawTo(clientX: number, clientY: number) {
     if (!drawingRef.current) return;
     const c = canvasRef.current;
     const ctx = c?.getContext("2d");
     if (!c || !ctx) return;
-    const pt = canvasPos(e);
+    const pt = canvasPosAt(clientX, clientY);
     const prev = lastPt.current;
     if (prev) {
       ctx.beginPath();
@@ -116,6 +144,10 @@ export function SignaturesModal({
       setHasInk(true);
     }
     lastPt.current = pt;
+  }
+
+  function onDrawMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    drawTo(e.clientX, e.clientY);
   }
 
   function onDrawUp() {
@@ -183,9 +215,10 @@ export function SignaturesModal({
       picked.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ||
       t(locale, "signDefaultName");
     try {
+      const [local] = await materializeImages([picked]);
       const info = await invoke<SignatureInfo>("signature_import", {
         name: label,
-        sourcePath: picked,
+        sourcePath: local ?? picked,
       });
       setName("");
       await reload();
@@ -246,7 +279,6 @@ export function SignaturesModal({
             onPointerMove={onDrawMove}
             onPointerUp={onDrawUp}
             onPointerCancel={onDrawUp}
-            onPointerLeave={onDrawUp}
           />
           <div className="modal-actions sign-draw-actions">
             <button type="button" className="btn-secondary" onClick={clearCanvas}>

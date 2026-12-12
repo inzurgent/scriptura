@@ -27,17 +27,28 @@ fn map_io(context: &str, e: std::io::Error) -> SignatureError {
 }
 
 pub fn signatures_dir() -> Result<PathBuf, SignatureError> {
-    let dir = if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        if !xdg.is_empty() {
-            PathBuf::from(xdg).join("scriptura").join("signatures")
+    // Android (and optional desktop override): Tauri seeds SCRIPTURA_DATA_DIR
+    // from app.path().app_data_dir() at startup so we don't rely on XDG/dirs.
+    let dir = if let Ok(base) = std::env::var("SCRIPTURA_DATA_DIR") {
+        if !base.is_empty() {
+            PathBuf::from(base).join("signatures")
         } else {
-            fallback_data_dir()?.join("scriptura").join("signatures")
+            desktop_signatures_dir()?
         }
     } else {
-        fallback_data_dir()?.join("scriptura").join("signatures")
+        desktop_signatures_dir()?
     };
     fs::create_dir_all(&dir).map_err(|e| map_io("create signatures dir", e))?;
     Ok(dir)
+}
+
+fn desktop_signatures_dir() -> Result<PathBuf, SignatureError> {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.is_empty() {
+            return Ok(PathBuf::from(xdg).join("scriptura").join("signatures"));
+        }
+    }
+    Ok(fallback_data_dir()?.join("scriptura").join("signatures"))
 }
 
 fn fallback_data_dir() -> Result<PathBuf, SignatureError> {
@@ -50,6 +61,20 @@ fn index_path(dir: &Path) -> PathBuf {
     dir.join("index.json")
 }
 
+fn resolve_signature_file(dir: &Path, stored: &str) -> Option<PathBuf> {
+    let stored_path = Path::new(stored);
+    if stored_path.is_file() {
+        return Some(stored_path.to_path_buf());
+    }
+    let name = stored_path.file_name()?;
+    let alt = dir.join(name);
+    if alt.is_file() {
+        Some(alt)
+    } else {
+        None
+    }
+}
+
 fn read_index(dir: &Path) -> Result<Vec<SignatureInfo>, SignatureError> {
     let path = index_path(dir);
     if !path.exists() {
@@ -58,10 +83,14 @@ fn read_index(dir: &Path) -> Result<Vec<SignatureInfo>, SignatureError> {
     let raw = fs::read_to_string(&path).map_err(|e| map_io("read signature index", e))?;
     let list: Vec<SignatureInfo> =
         serde_json::from_str(&raw).map_err(|e| SignatureError::Message(e.to_string()))?;
-    // Drop entries whose files vanished.
+    // Drop entries whose files vanished. Recover a moved library file by name.
     Ok(list
         .into_iter()
-        .filter(|s| Path::new(&s.path).is_file())
+        .filter_map(|mut s| {
+            let resolved = resolve_signature_file(dir, &s.path)?;
+            s.path = resolved.to_string_lossy().into_owned();
+            Some(s)
+        })
         .collect())
 }
 
@@ -224,19 +253,39 @@ fn strip_verbatim_prefix(p: &Path) -> PathBuf {
     }
 }
 
+fn path_is_within(child: &Path, parent: &Path) -> bool {
+    let norm = |p: &Path| {
+        let mut s = p.to_string_lossy().replace('/', "\\");
+        while s.ends_with('\\') {
+            s.pop();
+        }
+        #[cfg(windows)]
+        {
+            s.make_ascii_lowercase();
+        }
+        s
+    };
+    let child_s = norm(child);
+    let parent_s = norm(parent);
+    child_s == parent_s || child_s.starts_with(&(parent_s + "\\"))
+}
+
 /// Data-URL for a library file (must live under the signatures directory).
 pub fn read_data_url(path: String) -> Result<String, SignatureError> {
+    let dir_path = signatures_dir()?;
     let dir = strip_verbatim_prefix(
-        &signatures_dir()?
+        &dir_path
             .canonicalize()
             .map_err(|e| map_io("canonicalize signatures dir", e))?,
     );
-    let p = PathBuf::from(path.trim());
+    let requested = PathBuf::from(path.trim());
+    let resolved = resolve_signature_file(&dir_path, path.trim()).unwrap_or(requested);
     let canon = strip_verbatim_prefix(
-        &p.canonicalize()
+        &resolved
+            .canonicalize()
             .map_err(|e| map_io("canonicalize signature file", e))?,
     );
-    if !canon.starts_with(&dir) {
+    if !path_is_within(&canon, &dir) {
         return Err(SignatureError::Message(
             "refusing to read file outside signatures directory".into(),
         ));
