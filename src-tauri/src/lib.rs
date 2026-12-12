@@ -231,7 +231,9 @@ fn pdf_images_to_pdf(images: Vec<String>, out_path: String) -> Result<u32, Strin
 }
 
 #[tauri::command]
-fn pdf_page_ops(req: PageOpsRequest) -> Result<u32, String> {
+fn pdf_page_ops(mut req: PageOpsRequest) -> Result<u32, String> {
+    req.path = normalize_fs_path(&req.path)?;
+    req.out_path = normalize_fs_path(&req.out_path)?;
     pdf::apply_page_ops(&req).map_err(err_str)
 }
 

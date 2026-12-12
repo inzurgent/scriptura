@@ -398,6 +398,7 @@ function App() {
   const drawingRef = useRef(false);
   const inkStrokeSeq = useRef(0);
   const inkQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const mutationTailRef = useRef<Promise<void>>(Promise.resolve());
   const boxInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -787,7 +788,36 @@ function App() {
       bindSaveTarget?: boolean;
     },
   ): Promise<string | undefined> {
-    if (!path && !opts?.clearSaveTarget && !opts?.outPath && !opts?.bindSaveTarget) {
+    let releaseMutation: () => void = () => {};
+    const previousMutation = mutationTailRef.current;
+    mutationTailRef.current = new Promise<void>((resolve) => {
+      releaseMutation = resolve;
+    });
+    await previousMutation;
+    try {
+      return await applyMutationNow(label, write, pageAfter, opts);
+    } finally {
+      releaseMutation();
+    }
+  }
+
+  async function applyMutationNow(
+    label: string,
+    write: (out: string) => Promise<void>,
+    pageAfter?: number,
+    opts?: {
+      clearSaveTarget?: boolean;
+      outPath?: string;
+      bindSaveTarget?: boolean;
+    },
+  ): Promise<string | undefined> {
+    if (
+      !pathRef.current &&
+      !path &&
+      !opts?.clearSaveTarget &&
+      !opts?.outPath &&
+      !opts?.bindSaveTarget
+    ) {
       return undefined;
     }
     // Windows: app_work_dir may have failed at startup (HOME unset); retry here.
@@ -1721,21 +1751,34 @@ function App() {
     await inkQueueRef.current;
   }
 
-  async function doRotate() {
-    if (!path) return;
-    await applyMutation("rotate", async (out) => {
-      await invoke("pdf_page_ops", {
-        req: {
-          path,
-          outPath: out,
-          rotatePage: page,
-          rotateDegrees: 90,
-          deletePage: null,
-          moveFrom: null,
-          moveTo: null,
-        },
-      });
-    });
+  async function doRotate(degrees: number) {
+    if (!pathRef.current && !path) return;
+    // Ink commits while the page is busy, and a rotate click in that window
+    // used to be dropped or could rewrite the file from before the stroke.
+    // Finish pending ink first, then rotate the latest work PDF.
+    await commitFreehand();
+    await inkQueueRef.current;
+    const src = pathRef.current || path;
+    if (!src) return;
+    const pageIndex = pageRef.current;
+    await applyMutation(
+      "rotate",
+      async (out) => {
+        const latest = pathRef.current || src;
+        await invoke("pdf_page_ops", {
+          req: {
+            path: latest,
+            outPath: out,
+            rotatePage: pageIndex,
+            rotateDegrees: degrees,
+            deletePage: null,
+            moveFrom: null,
+            moveTo: null,
+          },
+        });
+      },
+      pageIndex,
+    );
   }
 
   async function doDelete() {
@@ -2607,10 +2650,18 @@ function App() {
           <button
             type="button"
             className="btn-secondary"
-            disabled={busy || !path}
-            onClick={doRotate}
+            disabled={!path}
+            onClick={() => void doRotate(-90)}
           >
-            {t(locale, "rotate")}
+            {t(locale, "rotateLeft")}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!path}
+            onClick={() => void doRotate(90)}
+          >
+            {t(locale, "rotateRight")}
           </button>
           <button
             type="button"

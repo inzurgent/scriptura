@@ -10,11 +10,11 @@ Fast viewing, **real base-content text editing**, page organize, **images→PDF 
 
 ## Download
 
-**Current Windows release:** [**v0.1.5**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.5) — NSIS installer. Freehand keeps every stroke.
+**Current Windows release:** [**v0.1.6**](https://github.com/inzurgent/scriptura/releases/tag/v0.1.6) — NSIS installer. Rotate left or right keeps the page orientation after Save, including after freehand drawing.
 
 Linux Flatpak and AppImage remain on [v0.1.4](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4).
 
-Previous: [v0.1.4](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4).
+Previous: [v0.1.5](https://github.com/inzurgent/scriptura/releases/tag/v0.1.5).
 
 ### Flatpak (Bazzite / Linux)
 
@@ -31,7 +31,7 @@ Details / scanner permissions: [`packaging/flatpak/README.md`](./packaging/flatp
 
 ### Windows
 
-Download [`Scriptura_0.1.5_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.5/Scriptura_0.1.5_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
+Download [`Scriptura_0.1.6_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.6/Scriptura_0.1.6_x64-setup.exe) from the release, run the installer, launch **Scriptura**.
 
 OCR needs Tesseract on `PATH` (optional). Hardware scanning is Linux-only for now — use Images→PDF. Details: [`packaging/windows/README.md`](./packaging/windows/README.md).
 

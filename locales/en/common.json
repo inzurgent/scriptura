@@ -110,6 +110,8 @@
   "freehandCommit": "Save stroke",
   "freehandClear": "Clear stroke",
   "rotate": "Rotate 90°",
+  "rotateLeft": "Rotate left",
+  "rotateRight": "Rotate right",
   "deletePage": "Delete page",
   "merge": "Merge with…",
   "ensureOcr": "Install eng/deu OCR packs",

@@ -89,6 +89,8 @@ jobs:
           releaseBody: |
             Scriptura Windows NSIS release.
 
+            Page rotation waits for pending freehand strokes, turns left or right, and keeps the new orientation after Save and reopen.
+
             Freehand drawing keeps every stroke on the page, including after Save and reopen.
 
             Windows installer: `Scriptura_*_x64-setup.exe` on the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}).

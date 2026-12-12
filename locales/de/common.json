@@ -110,6 +110,8 @@
   "freehandCommit": "Strich speichern",
   "freehandClear": "Strich löschen",
   "rotate": "90° drehen",
+  "rotateLeft": "Nach links drehen",
+  "rotateRight": "Nach rechts drehen",
   "deletePage": "Seite löschen",
   "merge": "Zusammenführen mit…",
   "ensureOcr": "OCR-Pakete eng/deu installieren",
