@@ -1,7 +1,7 @@
 {
   "name": "scriptura",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.7",
   "license": "AGPL-3.0-only",
   "description": "Scriptura — AGPL open-source PDF editor",
   "type": "module",

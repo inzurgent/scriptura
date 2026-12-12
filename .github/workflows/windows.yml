@@ -87,10 +87,15 @@ jobs:
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: "Scriptura ${{ steps.tag.outputs.name }}"
           releaseBody: |
-            Unified Scriptura release — Flatpak, Windows NSIS, and Linux AppImage assets.
+            Scriptura Windows NSIS release.
 
-            See the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}) Assets for each platform.
-            Prefer keeping Flatpak attached manually (or via packaging/flatpak/build.sh) alongside CI-built Windows/AppImage.
+            Undo and Redo reverse the last edit, including freehand strokes, placed images and signatures, rotation, and text edits. Use the toolbar or Ctrl+Z, Ctrl+Y, and Ctrl+Shift+Z.
+
+            Page rotation waits for pending freehand strokes, turns left or right, and keeps the new orientation after Save and reopen.
+
+            Freehand drawing keeps every stroke on the page, including after Save and reopen.
+
+            Windows installer: `Scriptura_*_x64-setup.exe` on the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}).
           releaseDraft: false
           prerelease: false
           args: --bundles nsis
