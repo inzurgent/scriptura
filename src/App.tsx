@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -164,6 +164,44 @@ function fitTextOverlayBox(
   return { x, y, w, h };
 }
 
+/**
+ * Size the in-page editor to the current string so glyphs stay inside the box.
+ * Width follows the longest line, with padding so a short measure cannot overflow.
+ * Height follows the line count, including blank lines from Enter.
+ */
+function measureEditBoxCss(
+  text: string,
+  fontPx: number,
+  minW: number,
+  minH: number,
+): { width: number; height: number } {
+  const fs = Math.max(fontPx, 1);
+  // padding 2px 6px plus 2px border on each side, plus caret and measure slack.
+  const padX = 6 * 2 + 2 * 2 + Math.ceil(fs * 0.8);
+  const padY = 2 * 2 + 2 * 2 + 2;
+  const lineH = fs * 1.25;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    const canvas = document.createElement("canvas");
+    ctx = canvas.getContext("2d");
+    if (ctx) ctx.font = `${fs}px Helvetica, Arial, sans-serif`;
+  } catch {
+    ctx = null;
+  }
+  const measure = (s: string) =>
+    ctx ? ctx.measureText(s).width : s.length * fs * 0.62;
+
+  const paragraphs = text.split("\n");
+  let longest = 0;
+  for (const p of paragraphs) {
+    longest = Math.max(longest, measure(p.length ? p : " "));
+  }
+  const width = Math.max(minW, Math.ceil(longest + padX));
+  const lines = Math.max(1, paragraphs.length);
+  const height = Math.max(minH, Math.ceil(lines * lineH + padY));
+  return { width, height };
+}
+
 const FIXTURE_ROOT =
   "/cursor/stores/bc-f11e245c-ab73-44fc-b89b-d4b702573edd/docs/fixtures";
 
@@ -184,11 +222,30 @@ const PDF_SCALE = 72 / RENDER_DPI;
 /** Allow very small overview zoom (toolbar / Ctrl+wheel / Custom default). */
 const ZOOM_MIN = 0.01;
 const ZOOM_MAX = 4;
-const ZOOM_STEP = 0.1;
+/** One percentage point per toolbar, keyboard, or wheel step. */
+const ZOOM_STEP = 0.01;
+/** Document states kept for Undo and Redo. Older copies are deleted. */
+const HISTORY_LIMIT = 50;
+
+type HistoryEntry = {
+  file: string;
+  page: number;
+  dirty: boolean;
+  saveTarget: string | null;
+  /** True when this history created `file` and may delete it later. */
+  owned: boolean;
+};
 
 function clampZoom(z: number): number {
   const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
   return Math.round(clamped * 100) / 100;
+}
+
+/** Move live zoom onto the next whole-percent neighbor. */
+function nextZoomStep(current: number, direction: 1 | -1): number {
+  const pct = Math.round(current * 100);
+  const stepPct = Math.round(ZOOM_STEP * 100);
+  return clampZoom((pct + direction * stepPct) / 100);
 }
 
 /** Join path segments with `\` on Windows drive/UNC roots, else `/`. */
@@ -294,6 +351,8 @@ function App() {
   const [path, setPath] = useState("");
   /** Canonical path Save overwrites; null means Save must prompt (Save As). */
   const [saveTarget, setSaveTarget] = useState<string | null>(null);
+  const saveTargetRef = useRef<string | null>(null);
+  saveTargetRef.current = saveTarget;
   const [dirty, setDirty] = useState(false);
   const [page, setPage] = useState(0);
   const [pageCount, setPageCount] = useState(0);
@@ -335,8 +394,10 @@ function App() {
   const [scanBackend, setScanBackend] = useState<ScanBackendInfo | null>(null);
   const scanDocPathRef = useRef<string | null>(null);
   const pathRef = useRef(path);
+  const pageRef = useRef(page);
   const finishScanSessionRef = useRef<() => Promise<void>>(async () => {});
   pathRef.current = path;
+  pageRef.current = page;
   const [drawMode, setDrawMode] = useState(false);
   const [placeMode, setPlaceMode] = useState<
     "none" | "text" | "image" | "signature"
@@ -385,7 +446,35 @@ function App() {
   } | null>(null);
   const [selectedWords, setSelectedWords] = useState<TextHit[]>([]);
   const [stroke, setStroke] = useState<[number, number][]>([]);
-  const [drawing, setDrawing] = useState(false);
+  /** Finished freehand strokes not yet painted into the page bitmap. */
+  const [keptStrokes, setKeptStrokes] = useState<
+    { id: number; points: [number, number][] }[]
+  >([]);
+  const strokeRef = useRef<[number, number][]>([]);
+  const keptStrokesRef = useRef<{ id: number; points: [number, number][]; queued: boolean }[]>(
+    [],
+  );
+  const drawingRef = useRef(false);
+  const inkStrokeSeq = useRef(0);
+  const inkQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const mutationTailRef = useRef<Promise<void>>(Promise.resolve());
+  const historyRef = useRef<HistoryEntry[]>([]);
+  const historyCursorRef = useRef(0);
+  const cleanEntryRef = useRef<HistoryEntry | null>(null);
+  const historySeqRef = useRef(0);
+  const historyGenRef = useRef(0);
+  const restoringRef = useRef(false);
+  const restoreGateRef = useRef<Promise<void>>(Promise.resolve());
+  const releaseRestoreRef = useRef<() => void>(() => undefined);
+  const [undoCount, setUndoCount] = useState(0);
+  const [redoCount, setRedoCount] = useState(0);
+  const undoRedoRef = useRef<{
+    undo: () => Promise<void>;
+    redo: () => Promise<void>;
+  }>({
+    undo: async () => undefined,
+    redo: async () => undefined,
+  });
   const boxInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -599,7 +688,6 @@ function App() {
     setSelectedWords([]);
     setSelectDrag(null);
     setFindHits([]);
-    setStroke([]);
   }, []);
 
   async function confirmDiscard(): Promise<boolean> {
@@ -674,10 +762,16 @@ function App() {
     try {
       await invoke("ocr_ensure_packs").catch(() => undefined);
       setPath(docPath);
+      pathRef.current = docPath;
       setSaveTarget(docPath);
+      saveTargetRef.current = docPath;
       setDirty(false);
+      dirtyRef.current = false;
+      clearHistory();
       wantDefaultZoomRef.current = true;
+      clearInkPreview();
       await refresh(docPath, 0);
+      await seedHistory(docPath, 0);
       scheduleDefaultZoom();
       setStatus(`${t(locale, "done")}: ${docPath}`);
     } catch (e) {
@@ -763,6 +857,301 @@ function App() {
     }
   }
 
+  function publishHistory() {
+    const cursor = historyCursorRef.current;
+    const len = historyRef.current.length;
+    const open = Boolean(pathRef.current);
+    setUndoCount(open && cursor > 0 ? cursor : 0);
+    setRedoCount(open && cursor < len - 1 ? len - 1 - cursor : 0);
+  }
+
+  function dropHistoryFile(file: string) {
+    invoke("fs_remove_history", { path: file }).catch(() => undefined);
+  }
+
+  function dropOwnedEntry(entry: HistoryEntry) {
+    if (!entry.owned) return;
+    if (entry.file === pathRef.current) return;
+    if (entry.saveTarget && entry.file === entry.saveTarget) return;
+    dropHistoryFile(entry.file);
+  }
+
+  function clearHistory() {
+    const all = historyRef.current;
+    historyRef.current = [];
+    historyCursorRef.current = 0;
+    cleanEntryRef.current = null;
+    publishHistory();
+    for (const entry of all) dropOwnedEntry(entry);
+  }
+
+  function isStableWorkPath(file: string): boolean {
+    const root = (workRoot || "").replace(/\\/g, "/").replace(/\/$/, "");
+    if (!root) return false;
+    const norm = file.replace(/\\/g, "/");
+    if (!norm.startsWith(`${root}/`)) return false;
+    const name = norm.split("/").pop() || "";
+    if (!name.endsWith(".pdf")) return false;
+    // scan-*.pdf can be removed by leftover cleanup.
+    if (name.startsWith("scan-")) return false;
+    return true;
+  }
+
+  async function snapshotState(
+    src: string,
+    pageIndex: number,
+    dirtyFlag: boolean,
+    target: string | null,
+    mustCopy: boolean,
+  ): Promise<HistoryEntry> {
+    await ensureWorkRoot();
+    if (!mustCopy && isStableWorkPath(src)) {
+      return {
+        file: src,
+        page: pageIndex,
+        dirty: dirtyFlag,
+        saveTarget: target,
+        owned: false,
+      };
+    }
+    historySeqRef.current += 1;
+    const file = joinFsPath(
+      workRoot || WORK_FALLBACK,
+      `hist-${Date.now()}-${historySeqRef.current}.pdf`,
+    );
+    await invoke("fs_copy", { from: src, to: file });
+    return {
+      file,
+      page: pageIndex,
+      dirty: dirtyFlag,
+      saveTarget: target,
+      owned: true,
+    };
+  }
+
+  async function seedHistory(docPath: string, pageIndex: number) {
+    try {
+      const entry = await snapshotState(
+        docPath,
+        pageIndex,
+        dirtyRef.current,
+        saveTargetRef.current,
+        true,
+      );
+      historyRef.current = [entry];
+      historyCursorRef.current = 0;
+      cleanEntryRef.current = dirtyRef.current ? null : entry;
+      publishHistory();
+    } catch (err) {
+      historyRef.current = [];
+      historyCursorRef.current = 0;
+      cleanEntryRef.current = null;
+      publishHistory();
+      setStatus(String(err));
+    }
+  }
+
+  async function recordMutation(
+    beforePath: string,
+    pageIndex: number,
+    mustCopy: boolean,
+  ) {
+    try {
+      if (historyRef.current.length === 0 && beforePath) {
+        const seed = await snapshotState(
+          beforePath,
+          pageRef.current,
+          false,
+          saveTargetRef.current,
+          true,
+        );
+        historyRef.current = [seed];
+        historyCursorRef.current = 0;
+      }
+      const cursor = historyCursorRef.current;
+      if (cursor < historyRef.current.length - 1) {
+        const dropped = historyRef.current.slice(cursor + 1);
+        historyRef.current = historyRef.current.slice(0, cursor + 1);
+        for (const entry of dropped) dropOwnedEntry(entry);
+      }
+      const current = pathRef.current;
+      if (!current) return;
+      const entry = await snapshotState(
+        current,
+        pageIndex,
+        dirtyRef.current,
+        saveTargetRef.current,
+        mustCopy,
+      );
+      historyRef.current = [...historyRef.current, entry];
+      historyCursorRef.current = historyRef.current.length - 1;
+      while (historyRef.current.length > HISTORY_LIMIT) {
+        const dropped = historyRef.current.shift();
+        historyCursorRef.current = Math.max(0, historyCursorRef.current - 1);
+        if (dropped) {
+          if (cleanEntryRef.current === dropped) cleanEntryRef.current = null;
+          dropOwnedEntry(dropped);
+        }
+      }
+      publishHistory();
+    } catch (err) {
+      setStatus(String(err));
+    }
+  }
+
+  async function noteSaved() {
+    const entry = historyRef.current[historyCursorRef.current];
+    const current = pathRef.current;
+    if (!entry || !current) return;
+    try {
+      const copy = await snapshotState(
+        current,
+        pageRef.current,
+        false,
+        saveTargetRef.current,
+        true,
+      );
+      if (entry.owned && entry.file !== copy.file) dropOwnedEntry(entry);
+      entry.file = copy.file;
+      entry.owned = copy.owned;
+      entry.page = pageRef.current;
+      entry.dirty = false;
+      entry.saveTarget = saveTargetRef.current;
+      cleanEntryRef.current = entry;
+      publishHistory();
+    } catch (err) {
+      setStatus(String(err));
+    }
+  }
+
+  async function restoreHistoryEntry(entry: HistoryEntry) {
+    await ensureWorkRoot();
+    const restored = workOut("history-restore");
+    await invoke("fs_copy", { from: entry.file, to: restored });
+    setPath(restored);
+    pathRef.current = restored;
+    setSaveTarget(entry.saveTarget);
+    saveTargetRef.current = entry.saveTarget;
+    const dirtyNow = cleanEntryRef.current !== entry;
+    setDirty(dirtyNow);
+    dirtyRef.current = dirtyNow;
+    clearInkPreview();
+    await refresh(restored, entry.page);
+  }
+
+  async function withHistoryLock(fn: () => Promise<void>) {
+    let releaseMutation: () => void = () => undefined;
+    const previousMutation = mutationTailRef.current;
+    mutationTailRef.current = new Promise<void>((resolve) => {
+      releaseMutation = resolve;
+    });
+    await previousMutation;
+    try {
+      await fn();
+    } finally {
+      releaseMutation();
+    }
+  }
+
+  function dropInProgressStroke() {
+    if (!drawingRef.current && strokeRef.current.length === 0) return;
+    drawingRef.current = false;
+    strokeRef.current = [];
+    setStroke([]);
+  }
+
+  async function drainInkQueue() {
+    for (;;) {
+      const pending = inkQueueRef.current;
+      await pending;
+      if (inkQueueRef.current === pending) return;
+    }
+  }
+
+  function beginRestore() {
+    restoringRef.current = true;
+    restoreGateRef.current = new Promise<void>((resolve) => {
+      releaseRestoreRef.current = resolve;
+    });
+  }
+
+  function endRestore() {
+    restoringRef.current = false;
+    releaseRestoreRef.current();
+    releaseRestoreRef.current = () => undefined;
+  }
+
+  async function doUndo() {
+    dropInProgressStroke();
+    beginRestore();
+    try {
+      await drainInkQueue();
+      await withHistoryLock(async () => {
+        if (historyCursorRef.current <= 0 || historyRef.current.length === 0) {
+          publishHistory();
+          return;
+        }
+        setBusy(true);
+        setStatus(
+          `${t(localeRef.current, "working")} ${t(localeRef.current, "undo")}`,
+        );
+        const previousCursor = historyCursorRef.current;
+        try {
+          historyGenRef.current += 1;
+          historyCursorRef.current = previousCursor - 1;
+          const entry = historyRef.current[historyCursorRef.current];
+          await restoreHistoryEntry(entry);
+          publishHistory();
+          setStatus(t(localeRef.current, "undoneStatus"));
+        } catch (e) {
+          historyCursorRef.current = previousCursor;
+          publishHistory();
+          setStatus(String(e));
+        } finally {
+          setBusy(false);
+        }
+      });
+    } finally {
+      endRestore();
+    }
+  }
+
+  async function doRedo() {
+    dropInProgressStroke();
+    beginRestore();
+    try {
+      await drainInkQueue();
+      await withHistoryLock(async () => {
+        if (historyCursorRef.current >= historyRef.current.length - 1) {
+          publishHistory();
+          return;
+        }
+        setBusy(true);
+        setStatus(
+          `${t(localeRef.current, "working")} ${t(localeRef.current, "redo")}`,
+        );
+        const previousCursor = historyCursorRef.current;
+        try {
+          historyGenRef.current += 1;
+          historyCursorRef.current = previousCursor + 1;
+          const entry = historyRef.current[historyCursorRef.current];
+          await restoreHistoryEntry(entry);
+          publishHistory();
+          setStatus(t(localeRef.current, "redoneStatus"));
+        } catch (e) {
+          historyCursorRef.current = previousCursor;
+          publishHistory();
+          setStatus(String(e));
+        } finally {
+          setBusy(false);
+        }
+      });
+    } finally {
+      endRestore();
+    }
+  }
+  undoRedoRef.current = { undo: doUndo, redo: doRedo };
+
   async function applyMutation(
     label: string,
     write: (out: string) => Promise<void>,
@@ -775,7 +1164,36 @@ function App() {
       bindSaveTarget?: boolean;
     },
   ): Promise<string | undefined> {
-    if (!path && !opts?.clearSaveTarget && !opts?.outPath && !opts?.bindSaveTarget) {
+    let releaseMutation: () => void = () => {};
+    const previousMutation = mutationTailRef.current;
+    mutationTailRef.current = new Promise<void>((resolve) => {
+      releaseMutation = resolve;
+    });
+    await previousMutation;
+    try {
+      return await applyMutationNow(label, write, pageAfter, opts);
+    } finally {
+      releaseMutation();
+    }
+  }
+
+  async function applyMutationNow(
+    label: string,
+    write: (out: string) => Promise<void>,
+    pageAfter?: number,
+    opts?: {
+      clearSaveTarget?: boolean;
+      outPath?: string;
+      bindSaveTarget?: boolean;
+    },
+  ): Promise<string | undefined> {
+    if (
+      !pathRef.current &&
+      !path &&
+      !opts?.clearSaveTarget &&
+      !opts?.outPath &&
+      !opts?.bindSaveTarget
+    ) {
       return undefined;
     }
     // Windows: app_work_dir may have failed at startup (HOME unset); retry here.
@@ -788,55 +1206,86 @@ function App() {
       }
     }
     const out = opts?.outPath ?? workOut(label);
+    const beforePath = pathRef.current || path;
+    const pageRecorded = pageAfter ?? pageRef.current;
+    const mustCopy = Boolean(opts?.outPath || opts?.bindSaveTarget);
     const ok = await withWork(label, async () => {
       await write(out);
       setPath(out);
       pathRef.current = out;
       if (opts?.bindSaveTarget) {
         setSaveTarget(out);
+        saveTargetRef.current = out;
         setDirty(false);
+        dirtyRef.current = false;
       } else if (opts?.clearSaveTarget) {
         setSaveTarget(null);
+        saveTargetRef.current = null;
         setDirty(true);
+        dirtyRef.current = true;
       } else {
         setDirty(true);
+        dirtyRef.current = true;
       }
       await refresh(out, pageAfter ?? page);
       if (wantDefaultZoomRef.current) {
         scheduleDefaultZoom();
       }
     });
+    if (ok) {
+      await recordMutation(beforePath, pageRecorded, mustCopy);
+      if (opts?.bindSaveTarget) {
+        const entry = historyRef.current[historyCursorRef.current];
+        if (entry) cleanEntryRef.current = entry;
+        publishHistory();
+      }
+    }
     return ok ? out : undefined;
   }
 
   async function doSave() {
     if (!path) return;
+    await drainInkQueue();
+    await mutationTailRef.current;
     if (!saveTarget) {
       await doSaveAs();
       return;
     }
     await withWork("save", async () => {
-      await invoke("fs_copy", { from: path, to: saveTarget });
+      await drainInkQueue();
+      const from = pathRef.current || path;
+      await invoke("fs_copy", { from, to: saveTarget });
       setPath(saveTarget);
+      pathRef.current = saveTarget;
       setDirty(false);
+      dirtyRef.current = false;
       await refresh(saveTarget, page);
+      await noteSaved();
       setStatus(t(locale, "savedStatus"));
     });
   }
 
   async function doSaveAs() {
     if (!path) return;
+    await drainInkQueue();
+    await mutationTailRef.current;
     const suggested =
       saveTarget ||
       (path.endsWith(".pdf") ? path : `${workRoot || "document"}/document.pdf`);
     const dest = await saveAsDialog(suggested);
     if (!dest) return;
     await withWork("save-as", async () => {
-      await invoke("fs_copy", { from: path, to: dest });
+      await drainInkQueue();
+      const from = pathRef.current || path;
+      await invoke("fs_copy", { from, to: dest });
       setSaveTarget(dest);
+      saveTargetRef.current = dest;
       setPath(dest);
+      pathRef.current = dest;
       setDirty(false);
+      dirtyRef.current = false;
       await refresh(dest, page);
+      await noteSaved();
       setStatus(`${t(locale, "savedStatus")}: ${dest}`);
     });
   }
@@ -845,12 +1294,18 @@ function App() {
     if (!path) return;
     const target = saveTarget || path;
     if (!(await confirmDiscard())) return;
+    clearInkPreview();
     setBusy(true);
     try {
       setPath(target);
+      pathRef.current = target;
       setSaveTarget(target);
+      saveTargetRef.current = target;
       setDirty(false);
+      dirtyRef.current = false;
+      clearHistory();
       await refresh(target, page);
+      await seedHistory(target, pageRef.current);
       setStatus(`${t(locale, "done")}: ${target}`);
     } catch (e) {
       setStatus(String(e));
@@ -863,7 +1318,13 @@ function App() {
     if (!path) return;
     await applyMutation("edit", async (out) => {
       await invoke("pdf_edit_text", {
-        req: { path, page, needle, replacement, outPath: out },
+        req: {
+          path: pathRef.current || path,
+          page,
+          needle,
+          replacement,
+          outPath: out,
+        },
       });
     });
   }
@@ -885,7 +1346,7 @@ function App() {
     if (!path) return;
     await applyMutation("highlight", async (out) => {
       await invoke("pdf_annotate_highlight", {
-        req: { path, page, needle, outPath: out },
+        req: { path: pathRef.current || path, page, needle, outPath: out },
       });
     });
   }
@@ -895,7 +1356,7 @@ function App() {
     await applyMutation("note", async (out) => {
       await invoke("pdf_annotate_note", {
         req: {
-          path,
+          path: pathRef.current || path,
           page,
           x: 72,
           y: 72,
@@ -965,11 +1426,11 @@ function App() {
   }
 
   function zoomIn() {
-    applyZoom(zoomRef.current + ZOOM_STEP);
+    applyZoom(nextZoomStep(zoomRef.current, 1));
   }
 
   function zoomOut() {
-    applyZoom(zoomRef.current - ZOOM_STEP);
+    applyZoom(nextZoomStep(zoomRef.current, -1));
   }
 
   function zoomReset() {
@@ -1117,7 +1578,7 @@ function App() {
       await applyMutation("edit-text", async (out) => {
         await invoke("pdf_replace_text_at", {
           req: {
-            path,
+            path: pathRef.current || path,
             page,
             x0: primary.x0,
             y0: primary.y0,
@@ -1146,7 +1607,7 @@ function App() {
     await applyMutation("insert-text", async (out) => {
       await invoke("pdf_insert_text", {
         req: {
-          path,
+          path: pathRef.current || path,
           page,
           x,
           y,
@@ -1169,7 +1630,7 @@ function App() {
     await applyMutation("delete-text", async (out) => {
       await invoke("pdf_replace_text_at", {
         req: {
-          path,
+          path: pathRef.current || path,
           page,
           x0: primary.x0,
           y0: primary.y0,
@@ -1246,7 +1707,7 @@ function App() {
     await applyMutation("sign", async (out) => {
       await invoke("pdf_insert_image", {
         req: {
-          path,
+          path: pathRef.current || path,
           page,
           imagePath: activeSignature.path,
           x: box.x,
@@ -1326,7 +1787,7 @@ function App() {
     await applyMutation("insert-image", async (out) => {
       await invoke("pdf_insert_image", {
         req: {
-          path,
+          path: pathRef.current || path,
           page,
           imagePath: insertImagePath,
           x,
@@ -1366,8 +1827,9 @@ function App() {
     if (drawMode) {
       const pt = clientToPdf(e.clientX, e.clientY);
       if (!pt) return;
-      (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-      setDrawing(true);
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      drawingRef.current = true;
+      strokeRef.current = [pt];
       setStroke([pt]);
       return;
     }
@@ -1400,10 +1862,104 @@ function App() {
       setSelectedWords(wordsInRect(next));
       return;
     }
-    if (!drawMode || !drawing || placeMode !== "none") return;
+    if (!drawMode || !drawingRef.current || placeMode !== "none") return;
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
-    setStroke((s) => [...s, pt]);
+    strokeRef.current = [...strokeRef.current, pt];
+    setStroke(strokeRef.current);
+  }
+
+  function clearInkPreview() {
+    drawingRef.current = false;
+    strokeRef.current = [];
+    setStroke([]);
+    keptStrokesRef.current = [];
+    setKeptStrokes([]);
+  }
+
+  function publishKeptStrokes() {
+    setKeptStrokes(
+      keptStrokesRef.current.map(({ id, points }) => ({ id, points })),
+    );
+  }
+
+  function queueInkCommit(
+    id: number,
+    points: [number, number][],
+    pageIndex: number,
+  ) {
+    keptStrokesRef.current = keptStrokesRef.current.map((s) =>
+      s.id === id ? { ...s, queued: true } : s,
+    );
+    const startedGen = historyGenRef.current;
+    const queuedDuringRestore = restoringRef.current;
+    inkQueueRef.current = inkQueueRef.current
+      .then(async () => {
+        if (queuedDuringRestore) {
+          await restoreGateRef.current;
+        } else if (startedGen !== historyGenRef.current) {
+          keptStrokesRef.current = keptStrokesRef.current.filter(
+            (s) => s.id !== id,
+          );
+          publishKeptStrokes();
+          return;
+        }
+        const src = pathRef.current;
+        if (!src || points.length < 2) return;
+        if (!queuedDuringRestore && startedGen !== historyGenRef.current) {
+          keptStrokesRef.current = keptStrokesRef.current.filter(
+            (s) => s.id !== id,
+          );
+          publishKeptStrokes();
+          return;
+        }
+        const out = await applyMutation(
+          "ink",
+          async (dest) => {
+            await invoke("pdf_annotate_ink", {
+              req: {
+                path: pathRef.current || src,
+                page: pageIndex,
+                strokes: [points],
+                outPath: dest,
+              },
+            });
+          },
+          pageIndex,
+        );
+        if (out) {
+          keptStrokesRef.current = keptStrokesRef.current.filter(
+            (s) => s.id !== id,
+          );
+          publishKeptStrokes();
+        } else {
+          keptStrokesRef.current = keptStrokesRef.current.map((s) =>
+            s.id === id ? { ...s, queued: false } : s,
+          );
+        }
+      })
+      .catch(() => {
+        keptStrokesRef.current = keptStrokesRef.current.map((s) =>
+          s.id === id ? { ...s, queued: false } : s,
+        );
+      });
+  }
+
+  function finishInkStroke() {
+    if (!drawingRef.current) return;
+    drawingRef.current = false;
+    const finished = strokeRef.current;
+    strokeRef.current = [];
+    setStroke([]);
+    if (finished.length < 2) return;
+    inkStrokeSeq.current += 1;
+    const id = inkStrokeSeq.current;
+    keptStrokesRef.current = [
+      ...keptStrokesRef.current,
+      { id, points: finished, queued: false },
+    ];
+    publishKeptStrokes();
+    queueInkCommit(id, finished, pageRef.current);
   }
 
   function onPointerUp() {
@@ -1464,7 +2020,11 @@ function App() {
       }
       return;
     }
-    setDrawing(false);
+    if (drawMode) {
+      finishInkStroke();
+      return;
+    }
+    drawingRef.current = false;
   }
 
   async function pickInsertImage() {
@@ -1490,7 +2050,7 @@ function App() {
       async (out) => {
         await invoke("pdf_insert_blank_page", {
           req: {
-            path,
+            path: pathRef.current || path,
             atPage: at,
             width: null,
             height: null,
@@ -1523,6 +2083,16 @@ function App() {
     return () => window.clearTimeout(id);
   }, [textBox]);
 
+  // After the overlay grows, a leftover scroll offset can shift every glyph
+  // out of the clipped field. Reset once the new size is in place. When the
+  // box already fits the string, the caret stays visible at scroll origin.
+  useLayoutEffect(() => {
+    const el = boxInputRef.current;
+    if (!el || !textBox) return;
+    el.scrollLeft = 0;
+    el.scrollTop = 0;
+  }, [textBox, boxText, zoom, insertFontSize]);
+
   useEffect(() => {
     if (!textBox) return;
     const onKey = (ev: KeyboardEvent) => {
@@ -1543,6 +2113,25 @@ function App() {
     const onKey = (ev: KeyboardEvent) => {
       if (textBox || signModalOpen) return;
       const mod = ev.ctrlKey || ev.metaKey;
+      if (mod && (ev.key.toLowerCase() === "z" || ev.key.toLowerCase() === "y")) {
+        const target = ev.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        ev.preventDefault();
+        const redo =
+          ev.key.toLowerCase() === "y" ||
+          (ev.key.toLowerCase() === "z" && ev.shiftKey);
+        const action = redo ? undoRedoRef.current.redo : undoRedoRef.current.undo;
+        action().catch((err) => setStatus(String(err)));
+        return;
+      }
       if (mod && ev.key.toLowerCase() === "c") {
         if (!selectedWords.length) return;
         ev.preventDefault();
@@ -1587,39 +2176,66 @@ function App() {
     const onWheel = (ev: WheelEvent) => {
       if (!(ev.ctrlKey || ev.metaKey)) return;
       ev.preventDefault();
-      const factor = ev.deltaY < 0 ? 1.1 : 1 / 1.1;
-      applyZoom(zoomRef.current * factor, ev.clientX, ev.clientY);
+      const dir = ev.deltaY < 0 ? 1 : -1;
+      applyZoom(nextZoomStep(zoomRef.current, dir < 0 ? -1 : 1), ev.clientX, ev.clientY);
     };
     pane.addEventListener("wheel", onWheel, { passive: false });
     return () => pane.removeEventListener("wheel", onWheel);
   }, [render]);
 
   async function commitFreehand() {
-    if (!path || stroke.length < 2) return;
-    await applyMutation("ink", async (out) => {
-      await invoke("pdf_annotate_ink", {
-        req: { path, page, strokes: [stroke], outPath: out },
-      });
+    if (!pathRef.current) return;
+    if (drawingRef.current) finishInkStroke();
+    const retry = keptStrokesRef.current.filter(
+      (s) => !s.queued && s.points.length >= 2,
+    );
+    const live = strokeRef.current;
+    if (live.length >= 2) {
+      inkStrokeSeq.current += 1;
+      const id = inkStrokeSeq.current;
+      keptStrokesRef.current = [
+        ...keptStrokesRef.current,
+        { id, points: live, queued: false },
+      ];
+      strokeRef.current = [];
       setStroke([]);
-      setDrawMode(false);
-    });
+      publishKeptStrokes();
+      queueInkCommit(id, live, pageRef.current);
+    }
+    for (const item of retry) {
+      queueInkCommit(item.id, item.points, pageRef.current);
+    }
+    await inkQueueRef.current;
   }
 
-  async function doRotate() {
-    if (!path) return;
-    await applyMutation("rotate", async (out) => {
-      await invoke("pdf_page_ops", {
-        req: {
-          path,
-          outPath: out,
-          rotatePage: page,
-          rotateDegrees: 90,
-          deletePage: null,
-          moveFrom: null,
-          moveTo: null,
-        },
-      });
-    });
+  async function doRotate(degrees: number) {
+    if (!pathRef.current && !path) return;
+    // Ink commits while the page is busy, and a rotate click in that window
+    // used to be dropped or could rewrite the file from before the stroke.
+    // Finish pending ink first, then rotate the latest work PDF.
+    await commitFreehand();
+    await inkQueueRef.current;
+    const src = pathRef.current || path;
+    if (!src) return;
+    const pageIndex = pageRef.current;
+    await applyMutation(
+      "rotate",
+      async (out) => {
+        const latest = pathRef.current || src;
+        await invoke("pdf_page_ops", {
+          req: {
+            path: latest,
+            outPath: out,
+            rotatePage: pageIndex,
+            rotateDegrees: degrees,
+            deletePage: null,
+            moveFrom: null,
+            moveTo: null,
+          },
+        });
+      },
+      pageIndex,
+    );
   }
 
   async function doDelete() {
@@ -1629,7 +2245,7 @@ function App() {
       async (out) => {
         await invoke("pdf_page_ops", {
           req: {
-            path,
+            path: pathRef.current || path,
             outPath: out,
             rotatePage: null,
             rotateDegrees: null,
@@ -1657,7 +2273,7 @@ function App() {
         await invoke("ocr_ensure_packs");
         await invoke("ocr_make_searchable", {
           req: {
-            inputPdf: path,
+            inputPdf: pathRef.current || path,
             outputPdf: out,
             languages: ocrLang,
             dpi: 200,
@@ -1887,7 +2503,10 @@ function App() {
     await applyMutation(
       "merge",
       async (out) => {
-        await invoke("pdf_merge", { inputs: [path, second], outPath: out });
+        await invoke("pdf_merge", {
+          inputs: [pathRef.current || path, second],
+          outPath: out,
+        });
       },
       0,
       { clearSaveTarget: true },
@@ -1898,6 +2517,7 @@ function App() {
     if (!path) return;
     setBusy(true);
     try {
+      clearInkPreview();
       await refresh(path, next);
     } catch (e) {
       setStatus(String(e));
@@ -1912,15 +2532,15 @@ function App() {
     setSettingsOpen(false);
   }
 
-  const strokePath = stroke.length
-    ? stroke
-        .map(([x, y], i) => {
-          const px = x / PDF_SCALE;
-          const py = y / PDF_SCALE;
-          return `${i === 0 ? "M" : "L"}${px},${py}`;
-        })
-        .join(" ")
-    : "";
+  const strokeToPath = (points: [number, number][]) =>
+    points
+      .map(([x, y], i) => {
+        const px = x / PDF_SCALE;
+        const py = y / PDF_SCALE;
+        return `${i === 0 ? "M" : "L"}${px},${py}`;
+      })
+      .join(" ");
+  const strokePath = stroke.length ? strokeToPath(stroke) : "";
 
   const liveTextRect = textDrag
     ? normalizePdfRect(textDrag.x0, textDrag.y0, textDrag.x1, textDrag.y1)
@@ -1950,6 +2570,31 @@ function App() {
     const frame = frameRef.current.getBoundingClientRect();
     // PDF points → CSS px using the displayed page scale (not / PDF_SCALE alone).
     return insertFontSize * (frame.height / (render.height * PDF_SCALE));
+  })();
+  const editBoxLayout = (() => {
+    if (!textBox || !textBoxCss) return null;
+    const minW = Math.max(textBoxCss.width, overlayFontCss * 4);
+    const minH = Math.max(textBoxCss.height, overlayFontCss * 1.35);
+    return measureEditBoxCss(
+      boxText.length ? boxText : " ",
+      overlayFontCss,
+      minW,
+      minH,
+    );
+  })();
+  const editFramePdf = (() => {
+    if (!overlayBox || !editBoxLayout || !render || !frameRef.current) {
+      return overlayBox;
+    }
+    const frame = frameRef.current.getBoundingClientRect();
+    const sx = frame.width / Math.max(render.width, 1);
+    const sy = frame.height / Math.max(render.height, 1);
+    return {
+      x: overlayBox.x,
+      y: overlayBox.y,
+      w: (editBoxLayout.width / Math.max(sx, 0.0001)) * PDF_SCALE,
+      h: (editBoxLayout.height / Math.max(sy, 0.0001)) * PDF_SCALE,
+    };
   })();
 
   const displayPath = saveTarget || path;
@@ -2007,6 +2652,28 @@ function App() {
             onClick={reloadDoc}
           >
             {t(locale, "reload")}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!path || undoCount === 0}
+            onClick={() => {
+              doUndo().catch((err) => setStatus(String(err)));
+            }}
+            title={t(locale, "undoTitle")}
+          >
+            {t(locale, "undo")}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!path || redoCount === 0}
+            onClick={() => {
+              doRedo().catch((err) => setStatus(String(err)));
+            }}
+            title={t(locale, "redoTitle")}
+          >
+            {t(locale, "redo")}
           </button>
         </div>
 
@@ -2370,7 +3037,11 @@ function App() {
           <button
             type="button"
             className="btn-secondary"
-            disabled={busy || stroke.length < 2}
+            disabled={
+              busy ||
+              (stroke.length < 2 &&
+                !keptStrokes.some((s) => s.points.length >= 2))
+            }
             onClick={commitFreehand}
           >
             {t(locale, "freehandCommit")}
@@ -2378,8 +3049,15 @@ function App() {
           <button
             type="button"
             className="btn-secondary"
-            disabled={!stroke.length}
-            onClick={() => setStroke([])}
+            disabled={!stroke.length && !keptStrokes.length}
+            onClick={() => {
+              strokeRef.current = [];
+              setStroke([]);
+              keptStrokesRef.current = keptStrokesRef.current.filter(
+                (s) => s.queued,
+              );
+              publishKeptStrokes();
+            }}
           >
             {t(locale, "freehandClear")}
           </button>
@@ -2479,10 +3157,18 @@ function App() {
           <button
             type="button"
             className="btn-secondary"
-            disabled={busy || !path}
-            onClick={doRotate}
+            disabled={!path}
+            onClick={() => void doRotate(-90)}
           >
-            {t(locale, "rotate")}
+            {t(locale, "rotateLeft")}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!path}
+            onClick={() => void doRotate(90)}
+          >
+            {t(locale, "rotateRight")}
           </button>
           <button
             type="button"
@@ -2871,15 +3557,27 @@ function App() {
                   className="select-marquee"
                 />
               ) : null}
+              {keptStrokes.map((s) =>
+                s.points.length ? (
+                  <path
+                    key={`ink-${s.id}`}
+                    d={strokeToPath(s.points)}
+                    className="ink-preview"
+                    fill="none"
+                  />
+                ) : null,
+              )}
               {strokePath ? (
                 <path d={strokePath} className="ink-preview" fill="none" />
               ) : null}
-              {overlayBox && overlayBox.w > 0 && overlayBox.h > 0 ? (
+              {(editFramePdf ?? overlayBox) &&
+              (editFramePdf ?? overlayBox)!.w > 0 &&
+              (editFramePdf ?? overlayBox)!.h > 0 ? (
                 <rect
-                  x={overlayBox.x / PDF_SCALE}
-                  y={overlayBox.y / PDF_SCALE}
-                  width={overlayBox.w / PDF_SCALE}
-                  height={overlayBox.h / PDF_SCALE}
+                  x={(editFramePdf ?? overlayBox)!.x / PDF_SCALE}
+                  y={(editFramePdf ?? overlayBox)!.y / PDF_SCALE}
+                  width={(editFramePdf ?? overlayBox)!.w / PDF_SCALE}
+                  height={(editFramePdf ?? overlayBox)!.h / PDF_SCALE}
                   className="text-box-frame"
                 />
               ) : null}
@@ -2901,8 +3599,8 @@ function App() {
                 style={{
                   left: textBoxCss.left,
                   top: textBoxCss.top,
-                  width: Math.max(textBoxCss.width, overlayFontCss * 4),
-                  height: Math.max(textBoxCss.height, overlayFontCss * 1.35),
+                  width: editBoxLayout?.width ?? Math.max(textBoxCss.width, overlayFontCss * 4),
+                  height: editBoxLayout?.height ?? Math.max(textBoxCss.height, overlayFontCss * 1.35),
                   fontSize: `${overlayFontCss}px`,
                   lineHeight: "1.25",
                 }}

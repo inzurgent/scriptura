@@ -681,6 +681,12 @@ mod engine {
         Ok(n)
     }
 
+    pub fn page_rotation(path: &str, page: u32) -> Result<i32, PdfError> {
+        let doc = PdfDocument::open(path).map_err(map_err)?;
+        let p = doc.load_pdf_page(page as i32).map_err(map_err)?;
+        Ok(p.rotation().unwrap_or(0).rem_euclid(360))
+    }
+
     pub fn apply_page_ops(req: &PageOpsRequest) -> Result<u32, PdfError> {
         let mut doc = PdfDocument::open(&req.path).map_err(map_err)?;
         if let (Some(page), Some(deg)) = (req.rotate_page, req.rotate_degrees) {

@@ -231,7 +231,9 @@ fn pdf_images_to_pdf(images: Vec<String>, out_path: String) -> Result<u32, Strin
 }
 
 #[tauri::command]
-fn pdf_page_ops(req: PageOpsRequest) -> Result<u32, String> {
+fn pdf_page_ops(mut req: PageOpsRequest) -> Result<u32, String> {
+    req.path = normalize_fs_path(&req.path)?;
+    req.out_path = normalize_fs_path(&req.out_path)?;
     pdf::apply_page_ops(&req).map_err(err_str)
 }
 
@@ -280,6 +282,24 @@ fn fs_copy(from: String, to: String) -> Result<(), String> {
     }
     std::fs::copy(&from, &to).map_err(err_str)?;
     Ok(())
+}
+
+#[tauri::command]
+fn fs_remove_history(path: String) -> Result<(), String> {
+    let path = normalize_fs_path(&path)?;
+    let file = std::path::Path::new(&path);
+    let name = file
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    if !name.starts_with("hist-") || !name.ends_with(".pdf") {
+        return Err("refusing to remove a non-history file".into());
+    }
+    match std::fs::remove_file(file) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err_str(err)),
+    }
 }
 
 #[tauri::command]
@@ -417,6 +437,7 @@ pub fn run() {
             pdf_insert_image,
             pdf_insert_blank_page,
             fs_copy,
+            fs_remove_history,
             resolve_dropped_path,
             ocr_status,
             ocr_ensure_packs,
