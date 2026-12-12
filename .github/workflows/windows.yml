@@ -89,6 +89,8 @@ jobs:
           releaseBody: |
             Scriptura Windows NSIS release.
 
+            Undo and Redo reverse the last edit, including freehand strokes, placed images and signatures, rotation, and text edits. Use the toolbar or Ctrl+Z, Ctrl+Y, and Ctrl+Shift+Z.
+
             Page rotation waits for pending freehand strokes, turns left or right, and keeps the new orientation after Save and reopen.
 
             Freehand drawing keeps every stroke on the page, including after Save and reopen.
