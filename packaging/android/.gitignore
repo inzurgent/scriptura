@@ -1,0 +1,4 @@
+# Local APK copies / NDK caches — never commit
+.local/
+*.apk
+*.aab

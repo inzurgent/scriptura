@@ -4,6 +4,13 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import {
+  exportWorkingCopy,
+  isUriPath,
+  materializeForEdit,
+  materializeImages,
+  needsUriExport,
+} from "./docIo";
+import {
   availableLocales,
   localeNativeName,
   t,
@@ -36,6 +43,7 @@ type AppInfo = {
   version: string;
   license: string;
   pdfEngine: boolean;
+  platform: string;
   engines: {
     pdf: string;
     ocr: string;
@@ -455,6 +463,10 @@ function App() {
     [],
   );
   const drawingRef = useRef(false);
+  /** Active touch pointers on the page, used for optional pinch zoom. */
+  const pinchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const pinchActiveRef = useRef(false);
   const inkStrokeSeq = useRef(0);
   const inkQueueRef = useRef<Promise<void>>(Promise.resolve());
   const mutationTailRef = useRef<Promise<void>>(Promise.resolve());
@@ -665,6 +677,14 @@ function App() {
   }
 
   async function openScanDialog() {
+    if (hardwareScanUnavailable()) {
+      setStatus(
+        isAndroid()
+          ? t(locale, "scanUnavailableAndroid")
+          : t(locale, "scanUnavailableWindows"),
+      );
+      return;
+    }
     setScanDialogOpen(true);
     await refreshScanners();
   }
@@ -760,20 +780,26 @@ function App() {
     setBusy(true);
     setStatus(t(locale, "working"));
     try {
-      await invoke("ocr_ensure_packs").catch(() => undefined);
-      setPath(docPath);
-      pathRef.current = docPath;
-      setSaveTarget(docPath);
-      saveTargetRef.current = docPath;
+      // Android SAF returns content:// — copy into app cache for MuPDF.
+      const workPath = await materializeForEdit(docPath);
+      if (info?.platform !== "android") {
+        await invoke("ocr_ensure_packs").catch(() => undefined);
+      }
+      setPath(workPath);
+      pathRef.current = workPath;
+      // Keep original URI/path as Save target when it came from a picker/URI.
+      const openSaveTarget = isUriPath(docPath) ? docPath : workPath;
+      setSaveTarget(openSaveTarget);
+      saveTargetRef.current = openSaveTarget;
       setDirty(false);
       dirtyRef.current = false;
       clearHistory();
       wantDefaultZoomRef.current = true;
       clearInkPreview();
-      await refresh(docPath, 0);
-      await seedHistory(docPath, 0);
+      await refresh(workPath, 0);
+      await seedHistory(workPath, 0);
       scheduleDefaultZoom();
-      setStatus(`${t(locale, "done")}: ${docPath}`);
+      setStatus(`${t(locale, "done")}: ${workPath}`);
     } catch (e) {
       wantDefaultZoomRef.current = false;
       setStatus(String(e));
@@ -804,14 +830,30 @@ function App() {
     setBusy(true);
     setStatus(t(locale, "working"));
     try {
-      // Flatpak: host file:// paths need resolve (URI decode + sandbox check).
-      const resolved = await invoke<string>("resolve_dropped_path", { path: pdf });
-      await openPathRef.current(resolved);
+      if (isUriPath(pdf) || isAndroid()) {
+        // Android / URI drops: materialize via SAF/fs plugin inside openPath.
+        await openPathRef.current(pdf);
+      } else {
+        // Flatpak: host file:// paths need resolve (URI decode + sandbox check).
+        const resolved = await invoke<string>("resolve_dropped_path", {
+          path: pdf,
+        });
+        await openPathRef.current(resolved);
+      }
     } catch (e) {
       setStatus(String(e));
     } finally {
       setBusy(false);
     }
+  }
+
+  function isAndroid(): boolean {
+    return info?.platform === "android" || scanBackend?.platform === "android";
+  }
+
+  function hardwareScanUnavailable(): boolean {
+    const p = scanBackend?.platform ?? info?.platform;
+    return p === "windows" || p === "android" || scanBackend?.backend === "none";
   }
 
   async function openDialog() {
@@ -1251,6 +1293,20 @@ function App() {
       await doSaveAs();
       return;
     }
+    if (needsUriExport(saveTarget)) {
+      // content:// Save target: write the working copy back through SAF.
+      await withWork("save", async () => {
+        await drainInkQueue();
+        const from = pathRef.current || path;
+        await exportWorkingCopy(from, saveTarget);
+        setDirty(false);
+        dirtyRef.current = false;
+        await refresh(from, page);
+        await noteSaved();
+        setStatus(t(locale, "savedStatus"));
+      });
+      return;
+    }
     await withWork("save", async () => {
       await drainInkQueue();
       const from = pathRef.current || path;
@@ -1270,21 +1326,35 @@ function App() {
     await drainInkQueue();
     await mutationTailRef.current;
     const suggested =
-      saveTarget ||
-      (path.endsWith(".pdf") ? path : `${workRoot || "document"}/document.pdf`);
+      saveTarget && !isUriPath(saveTarget)
+        ? saveTarget
+        : path.endsWith(".pdf") && !isUriPath(path)
+          ? path
+          : `${workRoot || "document"}/document.pdf`;
     const dest = await saveAsDialog(suggested);
     if (!dest) return;
     await withWork("save-as", async () => {
       await drainInkQueue();
       const from = pathRef.current || path;
-      await invoke("fs_copy", { from, to: dest });
+      if (isUriPath(dest) || isUriPath(from)) {
+        await exportWorkingCopy(from, dest);
+      } else {
+        await invoke("fs_copy", { from, to: dest });
+      }
       setSaveTarget(dest);
       saveTargetRef.current = dest;
-      setPath(dest);
-      pathRef.current = dest;
-      setDirty(false);
-      dirtyRef.current = false;
-      await refresh(dest, page);
+      if (!isUriPath(dest)) {
+        setPath(dest);
+        pathRef.current = dest;
+        setDirty(false);
+        dirtyRef.current = false;
+        await refresh(dest, page);
+      } else {
+        // Stay on cache working copy; Save target is the SAF URI.
+        setDirty(false);
+        dirtyRef.current = false;
+        await refresh(from, page);
+      }
       await noteSaved();
       setStatus(`${t(locale, "savedStatus")}: ${dest}`);
     });
@@ -1297,16 +1367,19 @@ function App() {
     clearInkPreview();
     setBusy(true);
     try {
-      setPath(target);
-      pathRef.current = target;
-      setSaveTarget(target);
-      saveTargetRef.current = target;
+      // content:// cannot be opened by MuPDF — rematerialize into cache.
+      const workPath = await materializeForEdit(target);
+      setPath(workPath);
+      pathRef.current = workPath;
+      const reloadSaveTarget = isUriPath(target) ? target : workPath;
+      setSaveTarget(reloadSaveTarget);
+      saveTargetRef.current = reloadSaveTarget;
       setDirty(false);
       dirtyRef.current = false;
       clearHistory();
-      await refresh(target, page);
-      await seedHistory(target, pageRef.current);
-      setStatus(`${t(locale, "done")}: ${target}`);
+      await refresh(workPath, page);
+      await seedHistory(workPath, pageRef.current);
+      setStatus(`${t(locale, "done")}: ${workPath}`);
     } catch (e) {
       setStatus(String(e));
     } finally {
@@ -1802,6 +1875,7 @@ function App() {
   }
 
   function onPointerDown(e: React.PointerEvent) {
+    if (pinchActiveRef.current) return;
     if (textBox) return;
     if (placeMode === "text") {
       e.preventDefault();
@@ -1842,6 +1916,7 @@ function App() {
   }
 
   function onPointerMove(e: React.PointerEvent) {
+    if (pinchActiveRef.current) return;
     if (textDrag) {
       const pt = clientToPdf(e.clientX, e.clientY);
       if (!pt) return;
@@ -1963,6 +2038,7 @@ function App() {
   }
 
   function onPointerUp() {
+    if (pinchActiveRef.current) return;
     if (textDrag) {
       let box = normalizePdfRect(
         textDrag.x0,
@@ -2034,7 +2110,8 @@ function App() {
     });
     const picked = normalizeDialogPath(selected);
     if (picked) {
-      setInsertImagePath(picked);
+      const [local] = await materializeImages([picked]);
+      setInsertImagePath(local ?? picked);
       setDrawMode(false);
       setPlaceMode("image");
       clearTextBoxUi();
@@ -2169,6 +2246,71 @@ function App() {
     return () => document.removeEventListener("keydown", onKey);
   }, [selectedWords, textBox, locale, placeMode, sigDrag, signModalOpen]);
 
+  // Optional pinch zoom. Toolbar + / − stay the required 1% touch controls.
+  useEffect(() => {
+    const pane = canvasPaneRef.current;
+    if (!pane) return;
+
+    const distanceOf = () => {
+      const pts = [...pinchPointersRef.current.values()];
+      if (pts.length < 2) return 0;
+      const dx = pts[0].x - pts[1].x;
+      const dy = pts[0].y - pts[1].y;
+      return Math.hypot(dx, dy);
+    };
+    const midpoint = () => {
+      const pts = [...pinchPointersRef.current.values()];
+      if (pts.length < 2) return null;
+      return {
+        x: (pts[0].x + pts[1].x) / 2,
+        y: (pts[0].y + pts[1].y) / 2,
+      };
+    };
+    const endPinchIfIdle = () => {
+      if (pinchPointersRef.current.size >= 2) return;
+      pinchRef.current = null;
+      pinchActiveRef.current = false;
+    };
+
+    const onDown = (ev: PointerEvent) => {
+      if (ev.pointerType !== "touch") return;
+      pinchPointersRef.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (pinchPointersRef.current.size < 2) return;
+      pinchActiveRef.current = true;
+      drawingRef.current = false;
+      strokeRef.current = [];
+      setStroke([]);
+      const dist = distanceOf();
+      if (dist > 0) pinchRef.current = { dist, zoom: zoomRef.current };
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (!pinchPointersRef.current.has(ev.pointerId)) return;
+      pinchPointersRef.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      const start = pinchRef.current;
+      if (!pinchActiveRef.current || !start || start.dist <= 0) return;
+      const dist = distanceOf();
+      if (dist <= 0) return;
+      ev.preventDefault();
+      const mid = midpoint();
+      applyZoom(start.zoom * (dist / start.dist), mid?.x, mid?.y);
+    };
+    const onUp = (ev: PointerEvent) => {
+      pinchPointersRef.current.delete(ev.pointerId);
+      endPinchIfIdle();
+    };
+
+    pane.addEventListener("pointerdown", onDown);
+    pane.addEventListener("pointermove", onMove, { passive: false });
+    pane.addEventListener("pointerup", onUp);
+    pane.addEventListener("pointercancel", onUp);
+    return () => {
+      pane.removeEventListener("pointerdown", onDown);
+      pane.removeEventListener("pointermove", onMove);
+      pane.removeEventListener("pointerup", onUp);
+      pane.removeEventListener("pointercancel", onUp);
+    };
+  }, [render]);
+
   // Ctrl/Cmd + wheel zoom (non-passive so we can prevent browser page zoom).
   useEffect(() => {
     const pane = canvasPaneRef.current;
@@ -2267,6 +2409,10 @@ function App() {
 
   async function doOcr() {
     if (!path) return;
+    if (isAndroid()) {
+      setStatus(t(locale, "ocrUnavailableAndroid"));
+      return;
+    }
     await applyMutation(
       "ocr",
       async (out) => {
@@ -2295,23 +2441,32 @@ function App() {
         ? images
         : typeof images === "string"
           ? [images]
-          : [
-              `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-1.png`,
-              `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-2.jpg`,
-            ]
+          : isAndroid()
+            ? []
+            : [
+                `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-1.png`,
+                `${FIXTURE_ROOT}/07-page-ops/pseudo-scan-2.jpg`,
+              ]
     )
       .map((p) => normalizeDialogPath(p) ?? p)
       .filter(Boolean);
     if (!list.length) return;
     wantDefaultZoomRef.current = true;
-    await applyMutation(
+    const localImages = await materializeImages(list);
+    const out = await applyMutation(
       "images",
-      async (out) => {
-        await invoke("pdf_images_to_pdf", { images: list, outPath: out });
+      async (outPath) => {
+        await invoke("pdf_images_to_pdf", {
+          images: localImages,
+          outPath,
+        });
       },
       0,
       { clearSaveTarget: true },
     );
+    if (out && isAndroid()) {
+      setStatus(`${t(locale, "done")}: ${t(locale, "androidSaveAsHint")}`);
+    }
   }
 
   async function cancelScan() {
@@ -2463,8 +2618,12 @@ function App() {
   }
 
   async function doHardwareScan() {
-    if (scanBackend?.platform === "windows") {
-      setStatus(t(locale, "scanUnavailableWindows"));
+    if (hardwareScanUnavailable()) {
+      setStatus(
+        isAndroid()
+          ? t(locale, "scanUnavailableAndroid")
+          : t(locale, "scanUnavailableWindows"),
+      );
       return;
     }
     if (!scanDeviceId) {
@@ -2497,9 +2656,11 @@ function App() {
       multiple: false,
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
-    const second =
-      normalizeDialogPath(other) ??
-      `${FIXTURE_ROOT}/07-page-ops/pages-b.pdf`;
+    const pickedMerge = normalizeDialogPath(other);
+    if (!pickedMerge && isAndroid()) return;
+    const second = await materializeForEdit(
+      pickedMerge ?? `${FIXTURE_ROOT}/07-page-ops/pages-b.pdf`,
+    );
     await applyMutation(
       "merge",
       async (out) => {
@@ -2653,28 +2814,30 @@ function App() {
           >
             {t(locale, "reload")}
           </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={!path || undoCount === 0}
-            onClick={() => {
-              doUndo().catch((err) => setStatus(String(err)));
-            }}
-            title={t(locale, "undoTitle")}
-          >
-            {t(locale, "undo")}
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={!path || redoCount === 0}
-            onClick={() => {
-              doRedo().catch((err) => setStatus(String(err)));
-            }}
-            title={t(locale, "redoTitle")}
-          >
-            {t(locale, "redo")}
-          </button>
+          <span className="topbar-history">
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={!path || undoCount === 0}
+              onClick={() => {
+                doUndo().catch((err) => setStatus(String(err)));
+              }}
+              title={t(locale, "undoTitle")}
+            >
+              {t(locale, "undo")}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={!path || redoCount === 0}
+              onClick={() => {
+                doRedo().catch((err) => setStatus(String(err)));
+              }}
+              title={t(locale, "redoTitle")}
+            >
+              {t(locale, "redo")}
+            </button>
+          </span>
         </div>
 
         <div className="topbar-group topbar-view">
@@ -2867,85 +3030,100 @@ function App() {
                 {t(locale, "prefAutosave")}
               </label>
               <p className="settings-hint">{t(locale, "prefAutosaveHint")}</p>
-              <label className="field">
-                {t(locale, "prefScanContinue")}
-                <select
-                  value={uiPrefs.scanContinueMode}
-                  onChange={(e) =>
-                    setUiPrefs((p) => ({
-                      ...p,
-                      scanContinueMode: e.target.value as ScanContinueMode,
-                    }))
-                  }
-                >
-                  <option value="onePdf">
-                    {t(locale, "prefScanContinueOne")}
-                  </option>
-                  <option value="separatePdfs">
-                    {t(locale, "prefScanContinueSeparate")}
-                  </option>
-                </select>
-              </label>
-              <p className="settings-hint">{t(locale, "prefScanContinueHint")}</p>
-              <label className="field">
-                {t(locale, "prefScanSaveDir")}
-                <input
-                  type="text"
-                  spellCheck={false}
-                  placeholder="Documents/scan"
-                  value={uiPrefs.scanSaveDir ?? ""}
-                  onChange={(e) =>
-                    setUiPrefs((p) => ({
-                      ...p,
-                      scanSaveDir: e.target.value.trim() ? e.target.value : null,
-                    }))
-                  }
-                />
-              </label>
-              <p className="settings-hint">{t(locale, "prefScanSaveDirHint")}</p>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() =>
-                  setUiPrefs((p) => ({ ...p, scanSaveDir: null }))
-                }
-              >
-                {t(locale, "prefScanSaveDirReset")}
-              </button>
-              <label className="field">
-                {t(locale, "fixtures")}
-                <select
-                  defaultValue=""
-                  disabled={busy}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      loadFixture(e.target.value);
+              {!isAndroid() ? (
+                <>
+                  <label className="field">
+                    {t(locale, "prefScanContinue")}
+                    <select
+                      value={uiPrefs.scanContinueMode}
+                      onChange={(e) =>
+                        setUiPrefs((p) => ({
+                          ...p,
+                          scanContinueMode: e.target
+                            .value as ScanContinueMode,
+                        }))
+                      }
+                    >
+                      <option value="onePdf">
+                        {t(locale, "prefScanContinueOne")}
+                      </option>
+                      <option value="separatePdfs">
+                        {t(locale, "prefScanContinueSeparate")}
+                      </option>
+                    </select>
+                  </label>
+                  <p className="settings-hint">
+                    {t(locale, "prefScanContinueHint")}
+                  </p>
+                  <label className="field">
+                    {t(locale, "prefScanSaveDir")}
+                    <input
+                      type="text"
+                      spellCheck={false}
+                      placeholder="Documents/scan"
+                      value={uiPrefs.scanSaveDir ?? ""}
+                      onChange={(e) =>
+                        setUiPrefs((p) => ({
+                          ...p,
+                          scanSaveDir: e.target.value.trim()
+                            ? e.target.value
+                            : null,
+                        }))
+                      }
+                    />
+                  </label>
+                  <p className="settings-hint">
+                    {t(locale, "prefScanSaveDirHint")}
+                  </p>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() =>
+                      setUiPrefs((p) => ({ ...p, scanSaveDir: null }))
                     }
-                  }}
-                >
-                  <option value="" disabled>
-                    —
-                  </option>
-                  {FIXTURES.map((f) => (
-                    <option key={f.path} value={f.path}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  ensureOcr();
-                  setSettingsOpen(false);
-                }}
-              >
-                {t(locale, "ensureOcr")}
-              </button>
+                  >
+                    {t(locale, "prefScanSaveDirReset")}
+                  </button>
+                  <label className="field">
+                    {t(locale, "fixtures")}
+                    <select
+                      defaultValue=""
+                      disabled={busy}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          loadFixture(e.target.value);
+                        }
+                      }}
+                    >
+                      <option value="" disabled>
+                        —
+                      </option>
+                      {FIXTURES.map((f) => (
+                        <option key={f.path} value={f.path}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      ensureOcr();
+                      setSettingsOpen(false);
+                    }}
+                  >
+                    {t(locale, "ensureOcr")}
+                  </button>
+                </>
+              ) : (
+                <p className="settings-hint">
+                  {t(locale, "androidSettingsHint")}
+                </p>
+              )}
               <p className="license">
                 {info
-                  ? `${info.name} ${info.version} · ${t(locale, "aboutLicense")}`
+                  ? `${info.name} ${info.version} · ${info.platform} · ${t(locale, "aboutLicense")}`
                   : t(locale, "aboutLicense")}
               </p>
             </div>
@@ -3190,37 +3368,44 @@ function App() {
 
         <div className="tool-group">
           <span className="tool-label">{t(locale, "toolCapture")}</span>
-          <select
-            className="tool-select"
-            value={ocrLang}
-            onChange={(e) => setOcrLang(e.target.value)}
-            aria-label={t(locale, "ocrLang")}
-          >
-            {OCR_LANG_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={busy || !path}
-            onClick={doOcr}
-          >
-            {t(locale, "ocr")}
-          </button>
+          {!isAndroid() ? (
+            <>
+              <select
+                className="tool-select"
+                value={ocrLang}
+                onChange={(e) => setOcrLang(e.target.value)}
+                aria-label={t(locale, "ocrLang")}
+              >
+                {OCR_LANG_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={busy || !path}
+                onClick={doOcr}
+              >
+                {t(locale, "ocr")}
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             className="btn-secondary"
             disabled={busy}
             onClick={doImagesToPdf}
+            title={isAndroid() ? t(locale, "scanUnavailableAndroid") : undefined}
           >
-            {t(locale, "scan")}
+            {isAndroid() ? t(locale, "imagesToPdf") : t(locale, "scan")}
           </button>
-          <button type="button" disabled={busy} onClick={openScanDialog}>
-            {t(locale, "scanHardware")}
-          </button>
+          {!isAndroid() ? (
+            <button type="button" disabled={busy} onClick={openScanDialog}>
+              {t(locale, "scanHardware")}
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -3320,8 +3505,12 @@ function App() {
             </h2>
             <p className="modal-hint">{t(locale, "scanDialogHint")}</p>
 
-            {scanBackend?.platform === "windows" ? (
-              <p className="modal-empty">{t(locale, "scanUnavailableWindows")}</p>
+            {hardwareScanUnavailable() ? (
+              <p className="modal-empty">
+                {isAndroid()
+                  ? t(locale, "scanUnavailableAndroid")
+                  : t(locale, "scanUnavailableWindows")}
+              </p>
             ) : scanListing && scanDevices.length === 0 && !scanListError ? (
               <p className="modal-empty">{t(locale, "scanListing")}</p>
             ) : scanListError ? (
@@ -3355,7 +3544,7 @@ function App() {
               </ul>
             )}
 
-            {scanBackend?.platform !== "windows" ? (
+            {!hardwareScanUnavailable() ? (
               <div className="modal-options">
                 <label className="field">
                   {t(locale, "scanColorMode")}
@@ -3436,7 +3625,7 @@ function App() {
                 disabled={
                   busy ||
                   scanListing ||
-                  scanBackend?.platform === "windows" ||
+                  hardwareScanUnavailable() ||
                   !scanDeviceId
                 }
                 onClick={doHardwareScan}

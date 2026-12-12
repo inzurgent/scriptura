@@ -87,13 +87,11 @@ jobs:
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: "Scriptura ${{ steps.tag.outputs.name }}"
           releaseBody: |
-            Scriptura 0.1.8 for Windows.
+            Scriptura 0.1.9 for Linux, Windows, and Android.
 
-            Zoom moves by 1% on the toolbar buttons, Ctrl+=, Ctrl+-, and Ctrl+mouse wheel. Fit width, Fit page, 100%, and the saved custom percent keep their previous meaning. The percent label shows the new value.
+            Live zoom moves by 1% on the toolbar buttons, Ctrl+=, Ctrl+-, and Ctrl+mouse wheel. Undo and Redo are on the shared toolbar. These controls are the same on Linux, Windows, and Android.
 
-            The in-page text editor grows with the typed text, including extra lines, so long text stays visible while typing. Apply still saves the full string. This covers inserted text boxes, double-click edits, FreeText boxes, and selection edits.
-
-            Windows installer: `Scriptura_0.1.8_x64-setup.exe` on the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}).
+            Windows installer: `Scriptura_0.1.9_x64-setup.exe` on the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}).
           releaseDraft: false
           prerelease: false
           args: --bundles nsis

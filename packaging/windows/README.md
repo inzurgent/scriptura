@@ -1,17 +1,17 @@
 # Scriptura for Windows
 
 App ID / product: **Scriptura** (`org.scriptura.app`)  
-Feature parity: shared UI with Linux builds on **[`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4)**; Windows **v0.1.8** steps zoom by 1% and keeps long text visible in the in-page editor.
+Feature parity: shared UI with Linux and Android builds on **[`v0.1.9`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.9)**; zoom steps by 1%, Undo / Redo are on the toolbar, and long text stays visible in the in-page editor.
 
 ## Download
 
-**Current release:** [`v0.1.8`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.8)
+**Current release:** [`v0.1.9`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.9)
 
-Artifact: **NSIS installer** [`Scriptura_0.1.8_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.8/Scriptura_0.1.8_x64-setup.exe)
+Artifact: **NSIS installer** [`Scriptura_0.1.9_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.9/Scriptura_0.1.9_x64-setup.exe)
 
 ### Install
 
-1. Download the `-setup.exe` from the [v0.1.8](https://github.com/inzurgent/scriptura/releases/tag/v0.1.8) Assets.
+1. Download the `-setup.exe` from the [v0.1.9](https://github.com/inzurgent/scriptura/releases/tag/v0.1.9) Assets.
 2. Run the installer (per-user or machine — NSIS offers both).
 3. Start **Scriptura** from the Start menu.
 
