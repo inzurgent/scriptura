@@ -92,6 +92,34 @@ fn main() -> ExitCode {
     .expect("ink");
     println!("ink ok");
 
+    // A second freehand commit must keep the first stroke in the saved file.
+    let ink2 = out.join("ink2.pdf");
+    scriptura_lib_smoke::ink(
+        ink.to_str().unwrap(),
+        0,
+        vec![vec![[120.0, 320.0], [220.0, 360.0], [300.0, 330.0]]],
+        ink2.to_str().unwrap(),
+    )
+    .expect("ink second stroke");
+    let ink_once = scriptura_lib_smoke::render(ink.to_str().unwrap(), 0, 72.0)
+        .expect("render ink");
+    let ink_twice = scriptura_lib_smoke::render(ink2.to_str().unwrap(), 0, 72.0)
+        .expect("render ink2");
+    assert_ne!(
+        ink_once.2, ink_twice.2,
+        "second ink stroke did not change the rendered page"
+    );
+    let reopened = out.join("ink-reopen.pdf");
+    std::fs::copy(&ink2, &reopened).expect("copy ink for reopen");
+    let ink_reopen =
+        scriptura_lib_smoke::render(reopened.to_str().unwrap(), 0, 72.0)
+            .expect("render reopened ink");
+    assert_eq!(
+        ink_twice.2, ink_reopen.2,
+        "ink strokes changed after save/reopen copy"
+    );
+    println!("ink accumulate ok");
+
     let merged = out.join("merged.pdf");
     let pages = scriptura_lib_smoke::merge(
         &[
