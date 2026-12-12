@@ -335,8 +335,10 @@ function App() {
   const [scanBackend, setScanBackend] = useState<ScanBackendInfo | null>(null);
   const scanDocPathRef = useRef<string | null>(null);
   const pathRef = useRef(path);
+  const pageRef = useRef(page);
   const finishScanSessionRef = useRef<() => Promise<void>>(async () => {});
   pathRef.current = path;
+  pageRef.current = page;
   const [drawMode, setDrawMode] = useState(false);
   const [placeMode, setPlaceMode] = useState<
     "none" | "text" | "image" | "signature"
@@ -385,7 +387,17 @@ function App() {
   } | null>(null);
   const [selectedWords, setSelectedWords] = useState<TextHit[]>([]);
   const [stroke, setStroke] = useState<[number, number][]>([]);
-  const [drawing, setDrawing] = useState(false);
+  /** Finished freehand strokes not yet painted into the page bitmap. */
+  const [keptStrokes, setKeptStrokes] = useState<
+    { id: number; points: [number, number][] }[]
+  >([]);
+  const strokeRef = useRef<[number, number][]>([]);
+  const keptStrokesRef = useRef<{ id: number; points: [number, number][]; queued: boolean }[]>(
+    [],
+  );
+  const drawingRef = useRef(false);
+  const inkStrokeSeq = useRef(0);
+  const inkQueueRef = useRef<Promise<void>>(Promise.resolve());
   const boxInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -599,7 +611,6 @@ function App() {
     setSelectedWords([]);
     setSelectDrag(null);
     setFindHits([]);
-    setStroke([]);
   }, []);
 
   async function confirmDiscard(): Promise<boolean> {
@@ -677,6 +688,7 @@ function App() {
       setSaveTarget(docPath);
       setDirty(false);
       wantDefaultZoomRef.current = true;
+      clearInkPreview();
       await refresh(docPath, 0);
       scheduleDefaultZoom();
       setStatus(`${t(locale, "done")}: ${docPath}`);
@@ -811,13 +823,17 @@ function App() {
 
   async function doSave() {
     if (!path) return;
+    await inkQueueRef.current;
     if (!saveTarget) {
       await doSaveAs();
       return;
     }
     await withWork("save", async () => {
-      await invoke("fs_copy", { from: path, to: saveTarget });
+      await inkQueueRef.current;
+      const from = pathRef.current || path;
+      await invoke("fs_copy", { from, to: saveTarget });
       setPath(saveTarget);
+      pathRef.current = saveTarget;
       setDirty(false);
       await refresh(saveTarget, page);
       setStatus(t(locale, "savedStatus"));
@@ -826,15 +842,19 @@ function App() {
 
   async function doSaveAs() {
     if (!path) return;
+    await inkQueueRef.current;
     const suggested =
       saveTarget ||
       (path.endsWith(".pdf") ? path : `${workRoot || "document"}/document.pdf`);
     const dest = await saveAsDialog(suggested);
     if (!dest) return;
     await withWork("save-as", async () => {
-      await invoke("fs_copy", { from: path, to: dest });
+      await inkQueueRef.current;
+      const from = pathRef.current || path;
+      await invoke("fs_copy", { from, to: dest });
       setSaveTarget(dest);
       setPath(dest);
+      pathRef.current = dest;
       setDirty(false);
       await refresh(dest, page);
       setStatus(`${t(locale, "savedStatus")}: ${dest}`);
@@ -845,6 +865,7 @@ function App() {
     if (!path) return;
     const target = saveTarget || path;
     if (!(await confirmDiscard())) return;
+    clearInkPreview();
     setBusy(true);
     try {
       setPath(target);
@@ -1366,8 +1387,9 @@ function App() {
     if (drawMode) {
       const pt = clientToPdf(e.clientX, e.clientY);
       if (!pt) return;
-      (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-      setDrawing(true);
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      drawingRef.current = true;
+      strokeRef.current = [pt];
       setStroke([pt]);
       return;
     }
@@ -1400,10 +1422,86 @@ function App() {
       setSelectedWords(wordsInRect(next));
       return;
     }
-    if (!drawMode || !drawing || placeMode !== "none") return;
+    if (!drawMode || !drawingRef.current || placeMode !== "none") return;
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
-    setStroke((s) => [...s, pt]);
+    strokeRef.current = [...strokeRef.current, pt];
+    setStroke(strokeRef.current);
+  }
+
+  function clearInkPreview() {
+    drawingRef.current = false;
+    strokeRef.current = [];
+    setStroke([]);
+    keptStrokesRef.current = [];
+    setKeptStrokes([]);
+  }
+
+  function publishKeptStrokes() {
+    setKeptStrokes(
+      keptStrokesRef.current.map(({ id, points }) => ({ id, points })),
+    );
+  }
+
+  function queueInkCommit(
+    id: number,
+    points: [number, number][],
+    pageIndex: number,
+  ) {
+    keptStrokesRef.current = keptStrokesRef.current.map((s) =>
+      s.id === id ? { ...s, queued: true } : s,
+    );
+    inkQueueRef.current = inkQueueRef.current
+      .then(async () => {
+        const src = pathRef.current;
+        if (!src || points.length < 2) return;
+        const out = await applyMutation(
+          "ink",
+          async (dest) => {
+            await invoke("pdf_annotate_ink", {
+              req: {
+                path: pathRef.current || src,
+                page: pageIndex,
+                strokes: [points],
+                outPath: dest,
+              },
+            });
+          },
+          pageIndex,
+        );
+        if (out) {
+          keptStrokesRef.current = keptStrokesRef.current.filter(
+            (s) => s.id !== id,
+          );
+          publishKeptStrokes();
+        } else {
+          keptStrokesRef.current = keptStrokesRef.current.map((s) =>
+            s.id === id ? { ...s, queued: false } : s,
+          );
+        }
+      })
+      .catch(() => {
+        keptStrokesRef.current = keptStrokesRef.current.map((s) =>
+          s.id === id ? { ...s, queued: false } : s,
+        );
+      });
+  }
+
+  function finishInkStroke() {
+    if (!drawingRef.current) return;
+    drawingRef.current = false;
+    const finished = strokeRef.current;
+    strokeRef.current = [];
+    setStroke([]);
+    if (finished.length < 2) return;
+    inkStrokeSeq.current += 1;
+    const id = inkStrokeSeq.current;
+    keptStrokesRef.current = [
+      ...keptStrokesRef.current,
+      { id, points: finished, queued: false },
+    ];
+    publishKeptStrokes();
+    queueInkCommit(id, finished, pageRef.current);
   }
 
   function onPointerUp() {
@@ -1464,7 +1562,11 @@ function App() {
       }
       return;
     }
-    setDrawing(false);
+    if (drawMode) {
+      finishInkStroke();
+      return;
+    }
+    drawingRef.current = false;
   }
 
   async function pickInsertImage() {
@@ -1595,14 +1697,28 @@ function App() {
   }, [render]);
 
   async function commitFreehand() {
-    if (!path || stroke.length < 2) return;
-    await applyMutation("ink", async (out) => {
-      await invoke("pdf_annotate_ink", {
-        req: { path, page, strokes: [stroke], outPath: out },
-      });
+    if (!pathRef.current) return;
+    if (drawingRef.current) finishInkStroke();
+    const retry = keptStrokesRef.current.filter(
+      (s) => !s.queued && s.points.length >= 2,
+    );
+    const live = strokeRef.current;
+    if (live.length >= 2) {
+      inkStrokeSeq.current += 1;
+      const id = inkStrokeSeq.current;
+      keptStrokesRef.current = [
+        ...keptStrokesRef.current,
+        { id, points: live, queued: false },
+      ];
+      strokeRef.current = [];
       setStroke([]);
-      setDrawMode(false);
-    });
+      publishKeptStrokes();
+      queueInkCommit(id, live, pageRef.current);
+    }
+    for (const item of retry) {
+      queueInkCommit(item.id, item.points, pageRef.current);
+    }
+    await inkQueueRef.current;
   }
 
   async function doRotate() {
@@ -1898,6 +2014,7 @@ function App() {
     if (!path) return;
     setBusy(true);
     try {
+      clearInkPreview();
       await refresh(path, next);
     } catch (e) {
       setStatus(String(e));
@@ -1912,15 +2029,15 @@ function App() {
     setSettingsOpen(false);
   }
 
-  const strokePath = stroke.length
-    ? stroke
-        .map(([x, y], i) => {
-          const px = x / PDF_SCALE;
-          const py = y / PDF_SCALE;
-          return `${i === 0 ? "M" : "L"}${px},${py}`;
-        })
-        .join(" ")
-    : "";
+  const strokeToPath = (points: [number, number][]) =>
+    points
+      .map(([x, y], i) => {
+        const px = x / PDF_SCALE;
+        const py = y / PDF_SCALE;
+        return `${i === 0 ? "M" : "L"}${px},${py}`;
+      })
+      .join(" ");
+  const strokePath = stroke.length ? strokeToPath(stroke) : "";
 
   const liveTextRect = textDrag
     ? normalizePdfRect(textDrag.x0, textDrag.y0, textDrag.x1, textDrag.y1)
@@ -2370,7 +2487,11 @@ function App() {
           <button
             type="button"
             className="btn-secondary"
-            disabled={busy || stroke.length < 2}
+            disabled={
+              busy ||
+              (stroke.length < 2 &&
+                !keptStrokes.some((s) => s.points.length >= 2))
+            }
             onClick={commitFreehand}
           >
             {t(locale, "freehandCommit")}
@@ -2378,8 +2499,15 @@ function App() {
           <button
             type="button"
             className="btn-secondary"
-            disabled={!stroke.length}
-            onClick={() => setStroke([])}
+            disabled={!stroke.length && !keptStrokes.length}
+            onClick={() => {
+              strokeRef.current = [];
+              setStroke([]);
+              keptStrokesRef.current = keptStrokesRef.current.filter(
+                (s) => s.queued,
+              );
+              publishKeptStrokes();
+            }}
           >
             {t(locale, "freehandClear")}
           </button>
@@ -2871,6 +2999,16 @@ function App() {
                   className="select-marquee"
                 />
               ) : null}
+              {keptStrokes.map((s) =>
+                s.points.length ? (
+                  <path
+                    key={`ink-${s.id}`}
+                    d={strokeToPath(s.points)}
+                    className="ink-preview"
+                    fill="none"
+                  />
+                ) : null,
+              )}
               {strokePath ? (
                 <path d={strokePath} className="ink-preview" fill="none" />
               ) : null}
