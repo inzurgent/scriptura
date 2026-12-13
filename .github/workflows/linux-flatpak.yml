@@ -53,6 +53,9 @@ jobs:
           sudo apt-get install -y \
             flatpak-builder flatpak appstream cmake ninja-build pkg-config \
             libssl-dev libglib2.0-dev libxml2-utils libgtk-3-dev
+      - name: Add Flathub system remote
+        run: |
+          sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 
       - name: Resolve release tag
         id: tag
@@ -68,24 +71,22 @@ jobs:
         run: |
           source "$HOME/.cargo/env"
           
-          # Add Flathub remote and install SDK extensions
-          flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          
-          flatpak install --user --noninteractive flathub \
+          # Install SDK extensions (system-level, remote already added)
+          sudo flatpak install --noninteractive flathub \
             org.gnome.Platform//49 \
             org.gnome.Sdk//49 \
             org.freedesktop.Sdk.Extension.rust-stable//25.08 \
             org.freedesktop.Sdk.Extension.node22//25.08 \
             org.freedesktop.Sdk.Extension.llvm21//25.08 2>/dev/null || true
           
-          # Build with flatpak-builder
+          # Build with flatpak-builder (system repos)
           mkdir -p .build .repo
-          flatpak-builder --user --disable-rofiles-fuse \
+          flatpak-builder --disable-rofiles-fuse \
             --repo=.repo .build packaging/flatpak/org.scriptura.Scriptura.yml
           
           # Create installable bundle
           rm -f org.scriptura.Scriptura.flatpak
-          flatpak build-bundle .repo org.scriptura.Scriptura.flatpak org.scriptura.Scriptura
+          sudo flatpak build-bundle .repo org.scriptura.Scriptura.flatpak org.scriptura.Scriptura
           
           SIZE="$(du -h org.scriptura.Scriptura.flatpak | awk '{print $1}')"
           echo "Built: org.scriptura.Scriptura.flatpak ($SIZE)"
