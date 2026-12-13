@@ -87,14 +87,10 @@ jobs:
           # Patch the manifest: replace the archive source (which has a stale
           # sha256 because main.tar.gz changes on every push) with a local
           # dir source pointing to the already-checked-out repo.
-          # Use sed to swap the two-line archive source for a dir source.
           MANIFEST="packaging/flatpak/org.scriptura.Scriptura.yml"
-          sed -i '/# GitHub tarball of the tagged release/,/sha256:/c\
-      # Local dir source — CI checks out the repo before building.\
-      - type: dir\
-        path: ../..' "$MANIFEST"
+          # Use a Python one-liner to do the replacement (avoids sed escaping issues in YAML)
+          python3 -c "import re; t=open('$MANIFEST').read(); t=re.sub(r'      # GitHub tarball.*?sha256: [0-9a-f]+', '      # Local dir source — CI checks out the repo before building.\n      - type: dir\n        path: ../..', t, flags=re.DOTALL); open('$MANIFEST','w').write(t)"
           echo "Patched manifest to use local dir source"
-          # Verify the patch worked
           grep -A1 'type: dir' "$MANIFEST" || { echo 'ERROR: manifest patch failed'; exit 1; }
 
           # Build with flatpak-builder (system repos)

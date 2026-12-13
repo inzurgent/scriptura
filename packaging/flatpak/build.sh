@@ -34,10 +34,7 @@ echo "==> Patching manifest to use local dir source"
 # This avoids the stale-checksum problem — the tarball changes on every push.
 MANIFEST_PATCHED="$FP/.org.scriptura.Scriptura.patched.yml"
 cp "$MANIFEST" "$MANIFEST_PATCHED"
-sed -i '/# GitHub tarball of the tagged release/,/sha256:/c\
-      # Local dir source — build.sh runs from repo root.\
-      - type: dir\
-        path: ../..' "$MANIFEST_PATCHED"
+python3 -c "import re; t=open('$MANIFEST_PATCHED').read(); t=re.sub(r'      # GitHub tarball.*?sha256: [0-9a-f]+', '      # Local dir source — build.sh runs from repo root.\n      - type: dir\n        path: ../..', t, flags=re.DOTALL); open('$MANIFEST_PATCHED','w').write(t)"
 echo "Patched manifest"
 grep -A1 'type: dir' "$MANIFEST_PATCHED" || { echo 'ERROR: manifest patch failed'; exit 1; }
 MANIFEST="$MANIFEST_PATCHED"
