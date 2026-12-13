@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
@@ -309,6 +310,7 @@ function App() {
   const [replacement, setReplacement] = useState("exactly what he believes");
   const [findHits, setFindHits] = useState<SearchHit[]>([]);
   const [ocrLang, setOcrLang] = useState("eng");
+  const [tesseractAvailable, setTesseractAvailable] = useState(false);
   const [scanDevices, setScanDevices] = useState<ScanDevice[]>([]);
   const [scanDeviceId, setScanDeviceId] = useState(
     () => loadScanPrefs().deviceId ?? "",
@@ -409,6 +411,9 @@ function App() {
 
   useEffect(() => {
     invoke<AppInfo>("app_info").then(setInfo).catch(console.error);
+    invoke<boolean>("tesseract_available")
+      .then((v) => setTesseractAvailable(v))
+      .catch(() => setTesseractAvailable(false));
     invoke<ScanBackendInfo>("scan_backend_info")
       .then(setScanBackend)
       .catch(console.error);
@@ -423,6 +428,20 @@ function App() {
     invoke<number>("cleanup_work_scan_leftovers", { keepPath: null }).catch(
       () => undefined,
     );
+  }, []);
+
+  // Listen for OCR progress events.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen<Record<string, { page: number; total: number }>>("ocr-progress", (evt) => {
+      const payload = evt.payload as Record<string, unknown>;
+      const inner = Object.values(payload).find(
+        (v): v is { page: number; total: number } =>
+          typeof v === "object" && v !== null && "page" in v && "total" in v,
+      );
+      if (inner) setStatus(`OCR ${inner.page + 1}/${inner.total}`);
+    }).then((u) => (unlisten = u));
+    return () => unlisten?.();
   }, []);
 
   useEffect(() => {
@@ -1651,11 +1670,19 @@ function App() {
 
   async function doOcr() {
     if (!path) return;
+    if (!tesseractAvailable) {
+      setStatus("Tesseract not found on PATH — install tesseract-ocr first");
+      return;
+    }
     await applyMutation(
       "ocr",
       async (out) => {
+        if (!tesseractAvailable) {
+          setStatus("Tesseract not found on PATH — install tesseract-ocr first");
+          return;
+        }
         await invoke("ocr_ensure_packs");
-        await invoke("ocr_make_searchable", {
+        await invoke("ocr_make_searchable_progress", {
           req: {
             inputPdf: path,
             outputPdf: out,
@@ -1782,11 +1809,15 @@ function App() {
     const doc = scanDocPathRef.current || pathRef.current;
     try {
       if (wantOcr && doc) {
+        if (!tesseractAvailable) {
+          setStatus("Tesseract not found on PATH — install tesseract-ocr first");
+          return;
+        }
         await applyMutation(
           "ocr",
           async (out) => {
             await invoke("ocr_ensure_packs");
-            await invoke("ocr_make_searchable", {
+            await invoke("ocr_make_searchable_progress", {
               req: {
                 inputPdf: doc,
                 outputPdf: out,
@@ -2519,7 +2550,7 @@ function App() {
           <button
             type="button"
             className="btn-secondary"
-            disabled={busy || !path}
+            disabled={busy || !path || !tesseractAvailable}
             onClick={doOcr}
           >
             {t(locale, "ocr")}

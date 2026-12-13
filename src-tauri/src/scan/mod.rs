@@ -269,13 +269,9 @@ fn kill_active_scan_process() {
 fn kill_process_group(pid: u32) {
     // Negative PID = process group (we start children with setsid).
     let pgid = pid as i32;
-    unsafe {
-        libc_kill(-pgid, 15); // SIGTERM
-    }
+    libc_kill(-pgid, 15); // SIGTERM
     std::thread::sleep(KILL_GRACE);
-    unsafe {
-        libc_kill(-pgid, 9); // SIGKILL
-    }
+    libc_kill(-pgid, 9); // SIGKILL
     // Also signal the leader pid directly in case setsid failed.
     let _ = Command::new("kill")
         .args(["-TERM", &pid.to_string()])
@@ -409,7 +405,6 @@ fn run_scanimage_raw(
     }
 
     let start = Instant::now();
-    let mut timed_out = false;
     loop {
         if cancelled() {
             kill_process_group(pid);
@@ -423,7 +418,6 @@ fn run_scanimage_raw(
             Ok(Some(_)) => break,
             Ok(None) => {
                 if start.elapsed() >= timeout {
-                    timed_out = true;
                     kill_process_group(pid);
                     // Host orphans (airscan) often survive flatpak-spawn kill.
                     reap_host_scanimage_orphans();
@@ -459,9 +453,6 @@ fn run_scanimage_raw(
     if track {
         set_active_pid(None);
     }
-    if timed_out {
-        return Err(ScanError::TimedOut);
-    }
     if cancelled() {
         return Err(ScanError::Cancelled);
     }
@@ -486,7 +477,8 @@ fn scanimage_status(
     args: &[&str],
     timeout: Duration,
 ) -> Result<std::process::ExitStatus, ScanError> {
-    Ok(run_scanimage_raw(path, args, timeout, true)?.status)
+    let out = run_scanimage_raw(path, args, timeout, true)?;
+    Ok(out.status)
 }
 
 fn is_test_device(id: &str) -> bool {
@@ -556,7 +548,9 @@ pub fn list_devices() -> Result<Vec<ScanDevice>, ScanError> {
     }
     #[cfg(target_os = "windows")]
     {
-        Ok(Vec::new())
+        Err(ScanError::Message(
+            "WIA scanner bridge not implemented yet — use images→PDF".into(),
+        ))
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
@@ -795,11 +789,6 @@ fn acquire_page(
         &[("png", "--format=png")]
     };
 
-    let mut last_err = ScanError::Message(format!(
-        "scanimage failed for device {} (page {})",
-        job.device_id, index
-    ));
-
     for (ext, format_flag) in attempts {
         if cancelled() {
             return Err(ScanError::Cancelled);
@@ -833,13 +822,13 @@ fn acquire_page(
             }
             Err(ScanError::Cancelled) => return Err(ScanError::Cancelled),
             Err(ScanError::TimedOut) => return Err(ScanError::TimedOut),
-            Ok(_) => {
-                last_err = ScanError::Message(format!(
-                    "scanimage failed for device {} (page {})",
+            Ok(_) => {}
+            Err(e) => {
+                return Err(ScanError::Message(format!(
+                    "scanimage failed for device {} (page {}): {e}",
                     job.device_id, index
-                ));
+                )));
             }
-            Err(e) => last_err = e,
         }
 
         if cancelled() {
@@ -862,18 +851,21 @@ fn acquire_page(
             }
             Err(ScanError::Cancelled) => return Err(ScanError::Cancelled),
             Err(ScanError::TimedOut) => return Err(ScanError::TimedOut),
-            Ok(_) => {
-                last_err = ScanError::Message(format!(
-                    "scanimage failed for device {} (page {})",
+            Ok(_) => {}
+            Err(e) => {
+                return Err(ScanError::Message(format!(
+                    "scanimage retry failed for device {} (page {}): {e}",
                     job.device_id, index
-                ));
+                )));
             }
-            Err(e) => last_err = e,
         }
         let _ = std::fs::remove_file(&img);
     }
 
-    Err(last_err)
+    Err(ScanError::Message(format!(
+        "scanimage failed for device {} (page {})",
+        job.device_id, index
+    )))
 }
 
 fn page_size_mm(name: &str) -> Option<(f32, f32)> {

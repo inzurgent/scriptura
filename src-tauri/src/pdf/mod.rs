@@ -158,6 +158,21 @@ pub struct InsertBlankPageRequest {
     pub out_path: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderPagesBatchRequest {
+    pub path: String,
+    pub pages: Vec<u32>,
+    pub dpi: Option<f32>,
+    pub out_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderPagesBatchResult {
+    pub pages: Vec<PageRender>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PdfError {
     #[error("PDF engine feature not enabled")]
@@ -263,6 +278,41 @@ mod engine {
             height: pixmap.height(),
             png_base64: B64.encode(png),
         })
+    }
+
+    /// Render multiple pages in a single document open.  Reduces parse overhead
+    /// and avoids repeated I/O for overview thumbnails or batch previews.
+    pub fn render_pages_batch(req: &RenderPagesBatchRequest) -> Result<RenderPagesBatchResult, PdfError> {
+        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let dpi = req.dpi.unwrap_or(144.0);
+        let scale = dpi / 72.0;
+        let mut pages = Vec::with_capacity(req.pages.len());
+        for &pg in &req.pages {
+            let p = doc.load_page(pg as i32).map_err(map_err)?;
+            let pixmap = p
+                .to_pixmap(
+                    &Matrix::new_scale(scale, scale),
+                    &Colorspace::device_rgb(),
+                    false,
+                    true,
+                )
+                .map_err(map_err)?;
+            let mut png = Vec::new();
+            pixmap
+                .write_to(&mut png, ImageFormat::PNG)
+                .map_err(map_err)?;
+            pages.push(PageRender {
+                page: pg,
+                width: pixmap.width(),
+                height: pixmap.height(),
+                png_base64: B64.encode(png),
+            });
+        }
+        if let Some(out_path) = &req.out_path {
+            ensure_parent(out_path)?;
+            doc.save(out_path).map_err(map_err)?;
+        }
+        Ok(RenderPagesBatchResult { pages })
     }
 
     pub fn edit_text_run(req: &EditTextRequest) -> Result<(), PdfError> {
@@ -887,6 +937,9 @@ mod stubs {
         Err(PdfError::EngineDisabled)
     }
     pub fn render_page(_: &str, _: u32, _: f32) -> Result<PageRender, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn render_pages_batch(_: &RenderPagesBatchRequest) -> Result<RenderPagesBatchResult, PdfError> {
         Err(PdfError::EngineDisabled)
     }
     pub fn edit_text_run(_: &EditTextRequest) -> Result<(), PdfError> {

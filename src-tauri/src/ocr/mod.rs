@@ -85,6 +85,10 @@ fn list_traineddata(dir: &Path) -> Vec<String> {
     langs
 }
 
+pub fn tesseract_available() -> bool {
+    which_tesseract().is_some()
+}
+
 pub fn tessdata_status() -> TessdataStatus {
     let dir = tessdata_dir();
     let installed = if dir.is_dir() {
@@ -116,6 +120,9 @@ fn which_tesseract() -> Option<String> {
 
 /// Ensure eng + deu (+ pdf config) exist under app tessdata dir.
 pub fn ensure_eng_deu() -> Result<TessdataStatus, OcrError> {
+    if !tesseract_available() {
+        return Err(OcrError::MissingBinary);
+    }
     let dir = tessdata_dir();
     std::fs::create_dir_all(&dir).map_err(|e| OcrError::Message(e.to_string()))?;
     for lang in ["eng", "deu"] {
@@ -188,9 +195,27 @@ fn download_file(url: &str, dest: &Path) -> Result<(), OcrError> {
     Ok(())
 }
 
+/// Step types emitted during OCR processing.
+#[derive(Debug, Clone, serde::Serialize)]
+pub enum OcrStep {
+    Rasterizing { page: u32, total: u32 },
+    TesseractRunning { page: u32, total: u32 },
+    PageDone { page: u32, total: u32 },
+}
+
+/// Progress callback.  Caller serializes to JSON and emits via Tauri events.
+pub type OcrProgressCb = dyn Fn(&OcrStep);
+
 /// Rasterize via MuPDF (when available) is done by caller writing PNGs; this OCR path
 /// shells to tesseract PDF output per page PNG, then merges with MuPDF if feature on.
 pub fn make_searchable(req: &OcrRequest) -> Result<(), OcrError> {
+    make_searchable_with_callback(req, None)
+}
+
+pub fn make_searchable_with_callback(
+    req: &OcrRequest,
+    callback: Option<&dyn Fn(&OcrStep)>,
+) -> Result<(), OcrError> {
     if which_tesseract().is_none() {
         return Err(OcrError::MissingBinary);
     }
@@ -207,6 +232,9 @@ pub fn make_searchable(req: &OcrRequest) -> Result<(), OcrError> {
     for i in 0..page_count {
         let png = tmp.join(format!("p{i}.png"));
         render_page_png(&req.input_pdf, i, dpi, &png)?;
+        if let Some(cb) = callback {
+            cb(&OcrStep::TesseractRunning { page: i, total: page_count });
+        }
         let base = tmp.join(format!("ocr{i}"));
         let mut cmd = Command::new("tesseract");
         cmd.arg(&png)
@@ -228,6 +256,9 @@ pub fn make_searchable(req: &OcrRequest) -> Result<(), OcrError> {
             )));
         }
         part_pdfs.push(format!("{}.pdf", base.display()));
+        if let Some(cb) = callback {
+            cb(&OcrStep::PageDone { page: i, total: page_count });
+        }
     }
 
     merge_ocr_parts(&part_pdfs, &req.output_pdf)?;

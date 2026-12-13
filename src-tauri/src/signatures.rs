@@ -225,22 +225,42 @@ fn strip_verbatim_prefix(p: &Path) -> PathBuf {
 }
 
 /// Data-URL for a library file (must live under the signatures directory).
+/// On Windows, `canonicalize` can fail on UNC / junction-point paths, so we
+/// fall back to a plain prefix check when canonicalization is unavailable.
 pub fn read_data_url(path: String) -> Result<String, SignatureError> {
-    let dir = strip_verbatim_prefix(
-        &signatures_dir()?
-            .canonicalize()
-            .map_err(|e| map_io("canonicalize signatures dir", e))?,
-    );
-    let p = PathBuf::from(path.trim());
-    let canon = strip_verbatim_prefix(
-        &p.canonicalize()
-            .map_err(|e| map_io("canonicalize signature file", e))?,
-    );
-    if !canon.starts_with(&dir) {
+    let raw_dir = signatures_dir()?;
+    let dir_canon = raw_dir.canonicalize();
+
+    // Helper: check whether `file` lives under `dir`, with or without canonicalization.
+    let file_path = PathBuf::from(path.trim());
+    let file_canon = file_path.canonicalize();
+
+    let in_bounds = match (&dir_canon, &file_canon) {
+        (Ok(d), Ok(f)) => f.starts_with(d),
+        _ => {
+            // Canonicalization failed on one side — fall back to raw prefix check.
+            // Strip verbatim prefixes so `\?\C:\...` matches `C:\...`.
+            let d = strip_verbatim_prefix(&raw_dir);
+            let f = match &file_canon {
+                Ok(fc) => strip_verbatim_prefix(fc),
+                Err(_) => file_path.clone(),
+            };
+            if !d.is_dir() {
+                return Err(SignatureError::Message(
+                    "signatures directory does not exist".into(),
+                ));
+            }
+            f.starts_with(&d)
+        }
+    };
+
+    if !in_bounds {
         return Err(SignatureError::Message(
             "refusing to read file outside signatures directory".into(),
         ));
     }
+
+    let canon = file_canon.unwrap_or(file_path);
     let bytes = fs::read(&canon).map_err(|e| map_io("read signature file", e))?;
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
     let b64 = B64.encode(bytes);

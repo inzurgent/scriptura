@@ -4,10 +4,11 @@ pub mod scan;
 pub mod signatures;
 
 use ocr::{OcrRequest, TessdataStatus};
+use tauri::Emitter;
 use pdf::{
     AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest,
     InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, PageOpsRequest, PageRender,
-    ReplaceTextAtRequest, SearchHit, TextHit,
+    RenderPagesBatchRequest, RenderPagesBatchResult, ReplaceTextAtRequest, SearchHit, TextHit,
 };
 use scan::{ScanBackendInfo, ScanDevice, ScanJob};
 use serde::Serialize;
@@ -196,6 +197,11 @@ fn pdf_render_page(path: String, page: u32, dpi: Option<f32>) -> Result<PageRend
 }
 
 #[tauri::command]
+fn pdf_render_pages_batch(req: RenderPagesBatchRequest) -> Result<RenderPagesBatchResult, String> {
+    pdf::render_pages_batch(&req).map_err(err_str)
+}
+
+#[tauri::command]
 fn pdf_edit_text(req: EditTextRequest) -> Result<(), String> {
     pdf::edit_text_run(&req).map_err(err_str)
 }
@@ -283,6 +289,11 @@ fn fs_copy(from: String, to: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn tesseract_available() -> bool {
+    ocr::tesseract_available()
+}
+
+#[tauri::command]
 fn ocr_status() -> TessdataStatus {
     ocr::tessdata_status()
 }
@@ -295,6 +306,24 @@ fn ocr_ensure_packs() -> Result<TessdataStatus, String> {
 #[tauri::command]
 fn ocr_make_searchable(req: OcrRequest) -> Result<(), String> {
     ocr::make_searchable(&req).map_err(err_str)
+}
+
+#[tauri::command]
+fn ocr_make_searchable_progress(
+    app: tauri::AppHandle,
+    req: OcrRequest,
+) -> Result<(), String> {
+    use ocr::OcrStep;
+    let step_cb = |step: &OcrStep| {
+        let json = serde_json::to_string(step).unwrap_or_default();
+        let _ = app.emit("ocr-progress", json);
+    };
+    // Emit progress events via the app handle during OCR processing.
+    // The closure captures  by moving it into a thread-local so we can emit.
+    // For simplicity, we serialize and return values; the caller (frontend) must
+    // use a separate event-based approach.  Instead, we use an interior pattern:
+    let result = ocr::make_searchable_with_callback(&req, Some(&step_cb));
+    result.map_err(err_str)
 }
 
 #[tauri::command]
@@ -403,6 +432,7 @@ pub fn run() {
             pdf_page_text,
             pdf_search_page,
             pdf_render_page,
+            pdf_render_pages_batch,
             pdf_edit_text,
             pdf_page_words,
             pdf_hit_test_text,
@@ -419,8 +449,10 @@ pub fn run() {
             fs_copy,
             resolve_dropped_path,
             ocr_status,
+            tesseract_available,
             ocr_ensure_packs,
             ocr_make_searchable,
+            ocr_make_searchable_progress,
             scan_backend_info,
             scan_list_devices,
             scan_to_pdf,
