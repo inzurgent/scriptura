@@ -179,4 +179,4 @@ modules:
     sources:
       # GitHub tarball of the latest main — no git dependency, always gets committed code.
       - type: archive
-        url: https://github.com/inzurgent/scriptura/archive/refs/heads/main.tar.gz
+        url: https://github.com/inzurgent/scriptura/archive/cb9fa3f7f6ea953c9f2f92e1814328226b1b2193.tar.gz
