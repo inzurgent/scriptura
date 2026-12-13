@@ -180,3 +180,4 @@ modules:
       # GitHub tarball — always gets committed code, no git dependency in CI.
       - type: archive
         url: https://github.com/inzurgent/scriptura/archive/main.tar.gz
+        sha256: 52598119a9219b177b3d0e215d70088ebdab82548d2de5b637bb0867fa69adec
