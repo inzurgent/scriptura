@@ -74,13 +74,13 @@ jobs:
             echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build Tauri (NSIS)
+      - name: Build Tauri (NSIS + MSI)
         env:
           # Unsigned; SmartScreen may warn until a cert is added.
           TAURI_SIGNING_PRIVATE_KEY: ""
         run: |
           npm ci --legacy-peer-deps
-          npx tauri build --bundles nsis
+          npx tauri build --bundles nsis,msi
 
       - name: Upload NSIS installer to release
         env:
@@ -90,3 +90,12 @@ jobs:
           EXE=$(find src-tauri/target/release/bundle/nsis -name '*.exe' -type f | head -1)
           if [ -z "$EXE" ] || [ ! -f "$EXE" ]; then echo "NSIS not found"; exit 1; fi
           gh release upload "${{ steps.tag.outputs.name }}" "$EXE" --clobber
+
+      - name: Upload MSI installer to release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          MSI=$(find src-tauri/target/release/bundle/msi -name '*.msi' -type f | head -1)
+          if [ -z "$MSI" ] || [ ! -f "$MSI" ]; then echo "MSI not found"; exit 1; fi
+          gh release upload "${{ steps.tag.outputs.name }}" "$MSI" --clobber
