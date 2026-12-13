@@ -162,7 +162,9 @@ modules:
       - install -Dm755 src-tauri/target/release/scriptura /app/bin/scriptura-bin
       - install -Dm755 packaging/flatpak/scriptura-wrapper.sh /app/bin/scriptura
       - install -Dm644 packaging/flatpak/org.scriptura.Scriptura.desktop /app/share/applications/org.scriptura.Scriptura.desktop
-      - install -Dm644 packaging/flatpak/org.scriptura.Scriptura.metainfo.xml /app/share/metainfo/org.scriptura.Scriptura.metainfo.xml
+      # NOTE: metainfo.xml is installed post-build (outside sandbox) to avoid
+      # triggering appstream-compose inside the SDK sandbox where it's not available.
+      # See linux-flatpak.yml workflow for the post-build install step.
       - install -Dm644 src-tauri/icons/32x32.png /app/share/icons/hicolor/32x32/apps/org.scriptura.Scriptura.png
       - install -Dm644 src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/org.scriptura.Scriptura.png
       - install -Dm644 'src-tauri/icons/128x128@2x.png' /app/share/icons/hicolor/256x256/apps/org.scriptura.Scriptura.png
