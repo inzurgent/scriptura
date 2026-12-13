@@ -27,6 +27,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.11" date="2026-12-13">
+      <description>
+        <p>OCR progress reporting (page-by-page updates), MSI Windows builds, signature path safety on Windows/UNC/junctions, contributing guide.</p>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-11">
       <description>
         <p>Fix Windows image/signature place (work dir + MuPDF image bytes); signature place UX harden.</p>
