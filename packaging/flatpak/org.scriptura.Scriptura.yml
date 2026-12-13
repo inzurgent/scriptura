@@ -177,7 +177,6 @@ modules:
           install -Dm644 packaging/flatpak/tessdata/pdf.ttf /app/share/tessdata/pdf.ttf
         fi
     sources:
-      # Local git tree (committed files only). build.sh can rewrite to GitHub URL+commit.
-      - type: git
-        path: ../..
-        branch: origin/main
+      # GitHub tarball of the latest main — no git dependency, always gets committed code.
+      - type: archive
+        url: https://github.com/inzurgent/scriptura/archive/refs/heads/main.tar.gz
