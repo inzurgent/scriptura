@@ -1,17 +1,17 @@
 # Scriptura for Windows
 
 App ID / product: **Scriptura** (`org.scriptura.app`)  
-Feature parity: shared UI with Linux builds on **[`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4)**.
+Feature parity: shared UI with Linux builds on **[`v0.1.11`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.11)**.
 
 ## Download
 
-**Current release:** [`v0.1.4`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4)
+**Current release:** [`v0.1.11`](https://github.com/inzurgent/scriptura/releases/tag/v0.1.11)
 
-Artifact: **NSIS installer** [`Scriptura_0.1.4_x64-setup.exe`](https://github.com/inzurgent/scriptura/releases/download/v0.1.4/Scriptura_0.1.4_x64-setup.exe)
+Artifact: **NSIS installer** `Scriptura_0.1.11_x64-setup.exe` *(build on Windows — see below)*
 
 ### Install
 
-1. Download the `-setup.exe` from the [v0.1.4](https://github.com/inzurgent/scriptura/releases/tag/v0.1.4) Assets.
+1. Download the `-setup.exe` from the [v0.1.11](https://github.com/inzurgent/scriptura/releases/tag/v0.1.11) Assets.
 2. Run the installer (per-user or machine — NSIS offers both).
 3. Start **Scriptura** from the Start menu.
 
@@ -38,10 +38,10 @@ GitHub Actions: [`.github/workflows/windows.yml`](../../.github/workflows/window
 
 ```bash
 # Preferred: cut a version release tag (uploads NSIS onto that GitHub Release)
-git tag v0.1.4
-git push origin v0.1.4
+git tag v0.1.11
+git push origin v0.1.11
 
-# Or Actions → Windows → Run workflow → tag v0.1.4
+# Or Actions → Windows → Run workflow → tag v0.1.11
 ```
 
 Local (on a Windows machine with VS Build Tools, LLVM, Node, Rust):
