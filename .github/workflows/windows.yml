@@ -87,12 +87,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          EXE=src-tauri/target/release/bundle/nsis/Scriptura_*-setup.exe
-          if [ ! -f "$EXE" ]; then echo "NSIS not found"; exit 1; fi
-          gh release create "${{ steps.tag.outputs.name }}" \
-            --title "Scriptura ${{ steps.tag.outputs.name }}" \
-            --notes "Unified Scriptura release — Flatpak, Windows NSIS/MSI, and Linux AppImage assets." \
-            "$EXE" --clobber 2>/dev/null || \
+          EXE=$(find src-tauri/target/release/bundle/nsis -name '*.exe' -type f | head -1)
+          if [ -z "$EXE" ] || [ ! -f "$EXE" ]; then echo "NSIS not found"; exit 1; fi
           gh release upload "${{ steps.tag.outputs.name }}" "$EXE" --clobber
 
       - name: Upload MSI installer to release
@@ -100,6 +96,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          MSI=src-tauri/target/release/bundle/msi/Scriptura_*.msi
-          if [ ! -f "$MSI" ]; then echo "MSI not found"; exit 1; fi
+          MSI=$(find src-tauri/target/release/bundle/msi -name '*.msi' -type f | head -1)
+          if [ -z "$MSI" ] || [ ! -f "$MSI" ]; then echo "MSI not found"; exit 1; fi
           gh release upload "${{ steps.tag.outputs.name }}" "$MSI" --clobber
