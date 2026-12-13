@@ -378,6 +378,9 @@ function App() {
     annotXref?: number | null;
   } | null>(null);
   const [boxText, setBoxText] = useState("");
+  /** Undo/redo history for the overlay text box. */
+  const [boxTextHistory, setBoxTextHistory] = useState<string[]>([""]);
+  const [boxTextHistoryIndex, setBoxTextHistoryIndex] = useState(0);
   const [pageWords, setPageWords] = useState<TextHit[]>([]);
   const [selectDrag, setSelectDrag] = useState<{
     x0: number;
@@ -461,6 +464,23 @@ function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [scanDialogOpen, scanContinueOpen, signModalOpen]);
+
+  useEffect(() => {
+    if (!textBox) return;
+    const onKey = (ev: KeyboardEvent) => {
+      const mod = ev.ctrlKey || ev.metaKey;
+      if (!mod) return;
+      if (ev.key === "z" && !ev.shiftKey) {
+        ev.preventDefault();
+        doUndo();
+      } else if ((ev.key === "y" || (ev.key === "z" && ev.shiftKey))) {
+        ev.preventDefault();
+        doRedo();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [textBox, boxTextHistoryIndex, boxTextHistory]);
 
   useEffect(() => {
     applyResolvedTheme(resolveTheme(themePref));
@@ -1027,6 +1047,24 @@ function App() {
     setTextBox(null);
     setEditTarget(null);
     setBoxText("");
+    setBoxTextHistory([""]);
+    setBoxTextHistoryIndex(0);
+  }
+
+  /** Undo one step in the overlay text box. */
+  function doUndo() {
+    if (boxTextHistoryIndex <= 0) return;
+    const newIndex = boxTextHistoryIndex - 1;
+    setBoxTextHistoryIndex(newIndex);
+    setBoxText(boxTextHistory[newIndex]);
+  }
+
+  /** Redo one step in the overlay text box. */
+  function doRedo() {
+    if (boxTextHistoryIndex >= boxTextHistory.length - 1) return;
+    const newIndex = boxTextHistoryIndex + 1;
+    setBoxTextHistoryIndex(newIndex);
+    setBoxText(boxTextHistory[newIndex]);
   }
 
   function beginTextBoxEdit(box: { x: number; y: number; w: number; h: number }) {
@@ -1034,6 +1072,8 @@ function App() {
     setEditTarget(null);
     setTextBox(box);
     setBoxText(insertText);
+    setBoxTextHistory([insertText]);
+    setBoxTextHistoryIndex(0);
     setStatus(t(locale, "insertTextDragHint"));
   }
 
@@ -1084,6 +1124,8 @@ function App() {
     });
     setTextBox(box);
     setBoxText(hit.text);
+    setBoxTextHistory([hit.text]);
+    setBoxTextHistoryIndex(0);
     setInsertFontSize(fs);
     setStatus(
       hit.annotXref
@@ -1114,6 +1156,8 @@ function App() {
     setEditTarget({ rects, annotXref: null });
     setTextBox(box);
     setBoxText(text);
+    setBoxTextHistory([text]);
+    setBoxTextHistoryIndex(0);
     setInsertFontSize(fs);
     setSelectedWords(words);
     setStatus(
@@ -2462,6 +2506,26 @@ function App() {
           <button
             type="button"
             className="btn-secondary"
+            disabled={!textBox || boxTextHistoryIndex <= 0}
+            onClick={doUndo}
+            title={t(locale, "undo")}
+            aria-label={t(locale, "undo")}
+          >
+            {t(locale, "undo")}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!textBox || boxTextHistoryIndex >= boxTextHistory.length - 1}
+            onClick={doRedo}
+            title={t(locale, "redo")}
+            aria-label={t(locale, "redo")}
+          >
+            {t(locale, "redo")}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
             disabled={!textBox && !textDrag}
             onClick={() => {
               clearTextBoxUi();
@@ -2940,7 +3004,17 @@ function App() {
                 value={boxText}
                 placeholder={t(locale, "insertTextContent")}
                 aria-label={t(locale, "insertTextContent")}
-                onChange={(e) => setBoxText(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setBoxText(val);
+                  // Push new state, truncating any redo history
+                  setBoxTextHistory((prev) => {
+                    const next = prev.slice(0, boxTextHistoryIndex + 1);
+                    next.push(val);
+                    return next;
+                  });
+                  setBoxTextHistoryIndex((prev) => prev + 1);
+                }}
                 onPointerDown={(e) => e.stopPropagation()}
               />
             ) : null}

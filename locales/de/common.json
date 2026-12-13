@@ -12,6 +12,8 @@
   "unsavedMessage": "Es gibt ungespeicherte Änderungen. Verwerfen?",
   "dirtyMark": "•",
   "savedStatus": "Gespeichert",
+  "undo": "Rückgängig",
+  "redo": "Wiederholen",
   "editText": "Text bearbeiten",
   "ocr": "Durchsuchbar machen (OCR)",
   "scan": "Bilder → PDF",

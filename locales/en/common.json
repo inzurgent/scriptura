@@ -12,6 +12,8 @@
   "unsavedMessage": "You have unsaved changes. Discard them?",
   "dirtyMark": "•",
   "savedStatus": "Saved",
+  "undo": "Undo",
+  "redo": "Redo",
   "editText": "Edit text",
   "ocr": "Make searchable (OCR)",
   "scan": "Images → PDF",
