@@ -29,6 +29,19 @@ flatpak install --user --noninteractive flathub \
   org.freedesktop.Sdk.Extension.node22//25.08 \
   org.freedesktop.Sdk.Extension.llvm21//25.08
 
+echo "==> Patching manifest to use local dir source"
+# Replace the archive source (placeholder sha256) with a local dir source.
+# This avoids the stale-checksum problem — the tarball changes on every push.
+MANIFEST_PATCHED="$FP/.org.scriptura.Scriptura.patched.yml"
+cp "$MANIFEST" "$MANIFEST_PATCHED"
+sed -i '/# GitHub tarball of the tagged release/,/sha256:/c\
+      # Local dir source — build.sh runs from repo root.\
+      - type: dir\
+        path: ../..' "$MANIFEST_PATCHED"
+echo "Patched manifest"
+grep -A1 'type: dir' "$MANIFEST_PATCHED" || { echo 'ERROR: manifest patch failed'; exit 1; }
+MANIFEST="$MANIFEST_PATCHED"
+
 echo "==> flatpak-builder"
 mkdir -p "$REPO_DIR"
 FB_ARGS=(--user --disable-rofiles-fuse --repo="$REPO_DIR")

@@ -84,10 +84,23 @@ jobs:
             org.freedesktop.Sdk.Extension.node22//25.08 \
             org.freedesktop.Sdk.Extension.llvm21//25.08 2>/dev/null || true
           
+          # Patch the manifest: replace the archive source (which has a stale
+          # sha256 because main.tar.gz changes on every push) with a local
+          # dir source pointing to the already-checked-out repo.
+          # Use sed to swap the two-line archive source for a dir source.
+          MANIFEST="packaging/flatpak/org.scriptura.Scriptura.yml"
+          sed -i '/# GitHub tarball of the tagged release/,/sha256:/c\
+      # Local dir source — CI checks out the repo before building.\
+      - type: dir\
+        path: ../..' "$MANIFEST"
+          echo "Patched manifest to use local dir source"
+          # Verify the patch worked
+          grep -A1 'type: dir' "$MANIFEST" || { echo 'ERROR: manifest patch failed'; exit 1; }
+
           # Build with flatpak-builder (system repos)
           mkdir -p .build .repo
           flatpak-builder --disable-rofiles-fuse \
-            --repo=.repo .build packaging/flatpak/org.scriptura.Scriptura.yml
+            --repo=.repo .build "$MANIFEST"
           
           # Create installable bundle with versioned filename
           BUNDLE="Scriptura_${VERSION}_amd64.flatpak"
