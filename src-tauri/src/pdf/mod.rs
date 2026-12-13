@@ -214,52 +214,57 @@ mod engine {
         TextPageFlags,
     };
     use std::path::Path;
-    use std::sync::{Mutex, OnceLock};
+
 
     // ── Document cache ──────────────────────────────────────────────────────
     // Keeps the most recently opened PDF document alive so repeated commands
     // (page_count → render → words) don't re-parse the file from disk each time.
     // Single-entry cache: evicts on path change or explicit close.
+    //
+    // PdfDocument contains raw FFI pointers (not Send), so we use thread_local!
+    // + RefCell instead of Mutex. Tauri invokes commands on a thread pool, but
+    // each command completes before the next one for the same doc, so a
+    // thread-local cache is safe and avoids the Send/Sync requirement.
+
+    use std::cell::RefCell;
 
     struct DocCache {
         path: String,
         doc: PdfDocument,
     }
 
-    static DOC_CACHE: OnceLock<Mutex<Option<DocCache>>> = OnceLock::new();
-
-    fn doc_cache() -> &'static Mutex<Option<DocCache>> {
-        DOC_CACHE.get_or_init(|| Mutex::new(None))
+    thread_local! {
+        static DOC_CACHE: RefCell<Option<DocCache>> = RefCell::new(None);
     }
 
-    /// Get or open a cached document. Returns a reference to the cached doc.
-    /// Caller must NOT hold the lock while using the doc (we clone the path
-    /// and re-acquire). Instead, we provide a helper that runs a closure.
+    /// Get or open a cached document. Runs `f` with a reference to the cached doc.
     fn with_doc<T>(
         path: &str,
         f: impl FnOnce(&PdfDocument) -> Result<T, PdfError>,
     ) -> Result<T, PdfError> {
-        let mut cache = doc_cache().lock().map_err(|_| PdfError::Message("cache lock poisoned".into()))?;
-        let needs_open = match cache.as_ref() {
-            Some(c) => c.path != path,
-            None => true,
-        };
-        if needs_open {
-            let doc = PdfDocument::open(path).map_err(map_err)?;
-            *cache = Some(DocCache {
-                path: path.to_string(),
-                doc,
-            });
-        }
-        let entry = cache.as_ref().unwrap();
-        f(&entry.doc)
+        DOC_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let needs_open = match cache.as_ref() {
+                Some(c) => c.path != path,
+                None => true,
+            };
+            if needs_open {
+                let doc = PdfDocument::open(path).map_err(map_err)?;
+                *cache = Some(DocCache {
+                    path: path.to_string(),
+                    doc,
+                });
+            }
+            let entry = cache.as_ref().unwrap();
+            f(&entry.doc)
+        })
     }
 
     /// Evict the cached document (call after writes/saves).
     pub fn evict_doc() {
-        if let Ok(mut cache) = doc_cache().lock() {
-            *cache = None;
-        }
+        DOC_CACHE.with(|cache| {
+            *cache.borrow_mut() = None;
+        });
     }
 
     fn map_err(e: impl std::fmt::Display) -> PdfError {
