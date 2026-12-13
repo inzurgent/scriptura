@@ -7,8 +7,9 @@ use ocr::{OcrRequest, TessdataStatus};
 use tauri::Emitter;
 use pdf::{
     AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest,
-    InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, PageOpsRequest, PageRender,
-    RenderPagesBatchRequest, RenderPagesBatchResult, ReplaceTextAtRequest, SearchHit, TextHit,
+    InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, LoadPageRequest, LoadPageResult,
+    PageOpsRequest, PageRender, RenderPagesBatchRequest, RenderPagesBatchResult,
+    ReplaceTextAtRequest, SearchHit, TextHit,
 };
 use scan::{ScanBackendInfo, ScanDevice, ScanJob};
 use serde::Serialize;
@@ -202,8 +203,15 @@ fn pdf_render_pages_batch(req: RenderPagesBatchRequest) -> Result<RenderPagesBat
 }
 
 #[tauri::command]
+fn pdf_load_page(req: LoadPageRequest) -> Result<LoadPageResult, String> {
+    pdf::load_page(&req).map_err(err_str)
+}
+
+#[tauri::command]
 fn pdf_edit_text(req: EditTextRequest) -> Result<(), String> {
-    pdf::edit_text_run(&req).map_err(err_str)
+    let r = pdf::edit_text_run(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
@@ -223,42 +231,58 @@ fn pdf_hit_test_text(
 
 #[tauri::command]
 fn pdf_replace_text_at(req: ReplaceTextAtRequest) -> Result<(), String> {
-    pdf::replace_text_at(&req).map_err(err_str)
+    let r = pdf::replace_text_at(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
 fn pdf_merge(inputs: Vec<String>, out_path: String) -> Result<u32, String> {
-    pdf::merge_pdfs(&inputs, &out_path).map_err(err_str)
+    let r = pdf::merge_pdfs(&inputs, &out_path).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
 fn pdf_images_to_pdf(images: Vec<String>, out_path: String) -> Result<u32, String> {
-    pdf::images_to_pdf(&images, &out_path).map_err(err_str)
+    let r = pdf::images_to_pdf(&images, &out_path).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
 fn pdf_page_ops(req: PageOpsRequest) -> Result<u32, String> {
-    pdf::apply_page_ops(&req).map_err(err_str)
+    let r = pdf::apply_page_ops(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
 fn pdf_annotate_highlight(req: AnnotHighlightRequest) -> Result<(), String> {
-    pdf::annotate_highlight(&req).map_err(err_str)
+    let r = pdf::annotate_highlight(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
 fn pdf_annotate_note(req: AnnotNoteRequest) -> Result<(), String> {
-    pdf::annotate_note(&req).map_err(err_str)
+    let r = pdf::annotate_note(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
 fn pdf_annotate_ink(req: AnnotInkRequest) -> Result<(), String> {
-    pdf::annotate_ink(&req).map_err(err_str)
+    let r = pdf::annotate_ink(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
 fn pdf_insert_text(req: InsertTextRequest) -> Result<(), String> {
-    pdf::insert_text(&req).map_err(err_str)
+    let r = pdf::insert_text(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
@@ -266,12 +290,16 @@ fn pdf_insert_image(mut req: InsertImageRequest) -> Result<(), String> {
     req.image_path = normalize_fs_path(&req.image_path)?;
     req.path = normalize_fs_path(&req.path)?;
     req.out_path = normalize_fs_path(&req.out_path)?;
-    pdf::insert_image(&req).map_err(err_str)
+    let r = pdf::insert_image(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
 fn pdf_insert_blank_page(req: InsertBlankPageRequest) -> Result<u32, String> {
-    pdf::insert_blank_page(&req).map_err(err_str)
+    let r = pdf::insert_blank_page(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
 }
 
 #[tauri::command]
@@ -433,6 +461,7 @@ pub fn run() {
             pdf_search_page,
             pdf_render_page,
             pdf_render_pages_batch,
+            pdf_load_page,
             pdf_edit_text,
             pdf_page_words,
             pdf_hit_test_text,

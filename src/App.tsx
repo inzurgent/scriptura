@@ -52,6 +52,12 @@ type PageRender = {
   pngBase64: string;
 };
 
+type LoadPageResult = {
+  pageCount: number;
+  render: PageRender;
+  words: TextHit[];
+};
+
 type SearchHit = {
   page: number;
   x0: number;
@@ -620,21 +626,16 @@ function App() {
   }
 
   const refresh = useCallback(async (docPath: string, pageIndex: number) => {
-    const count = await invoke<number>("pdf_page_count", { path: docPath });
-    setPageCount(count);
-    const safe = Math.min(pageIndex, Math.max(0, count - 1));
-    setPage(safe);
-    const img = await invoke<PageRender>("pdf_render_page", {
-      path: docPath,
-      page: safe,
-      dpi: RENDER_DPI,
+    // Single IPC call: page count + render + words (was 3 separate calls).
+    // Backend uses a document cache so the PDF is only parsed once.
+    const result = await invoke<LoadPageResult>("pdf_load_page", {
+      req: { path: docPath, page: pageIndex, dpi: RENDER_DPI },
     });
-    setRender(img);
-    const words = await invoke<TextHit[]>("pdf_page_words", {
-      path: docPath,
-      page: safe,
-    }).catch(() => [] as TextHit[]);
-    setPageWords(words);
+    setPageCount(result.pageCount);
+    const safe = Math.min(pageIndex, Math.max(0, result.pageCount - 1));
+    setPage(safe);
+    setRender(result.render);
+    setPageWords(result.words);
     setSelectedWords([]);
     setSelectDrag(null);
     setFindHits([]);

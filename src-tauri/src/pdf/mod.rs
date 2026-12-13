@@ -173,6 +173,23 @@ pub struct RenderPagesBatchResult {
     pub pages: Vec<PageRender>,
 }
 
+/// Combined request: load page count + render + words in one IPC round-trip.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadPageRequest {
+    pub path: String,
+    pub page: u32,
+    pub dpi: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadPageResult {
+    pub page_count: u32,
+    pub render: PageRender,
+    pub words: Vec<TextHit>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PdfError {
     #[error("PDF engine feature not enabled")]
@@ -197,6 +214,53 @@ mod engine {
         TextPageFlags,
     };
     use std::path::Path;
+    use std::sync::{Mutex, OnceLock};
+
+    // ── Document cache ──────────────────────────────────────────────────────
+    // Keeps the most recently opened PDF document alive so repeated commands
+    // (page_count → render → words) don't re-parse the file from disk each time.
+    // Single-entry cache: evicts on path change or explicit close.
+
+    struct DocCache {
+        path: String,
+        doc: PdfDocument,
+    }
+
+    static DOC_CACHE: OnceLock<Mutex<Option<DocCache>>> = OnceLock::new();
+
+    fn doc_cache() -> &'static Mutex<Option<DocCache>> {
+        DOC_CACHE.get_or_init(|| Mutex::new(None))
+    }
+
+    /// Get or open a cached document. Returns a reference to the cached doc.
+    /// Caller must NOT hold the lock while using the doc (we clone the path
+    /// and re-acquire). Instead, we provide a helper that runs a closure.
+    fn with_doc<T>(
+        path: &str,
+        f: impl FnOnce(&PdfDocument) -> Result<T, PdfError>,
+    ) -> Result<T, PdfError> {
+        let mut cache = doc_cache().lock().map_err(|_| PdfError::Message("cache lock poisoned".into()))?;
+        let needs_open = match cache.as_ref() {
+            Some(c) => c.path != path,
+            None => true,
+        };
+        if needs_open {
+            let doc = PdfDocument::open(path).map_err(map_err)?;
+            *cache = Some(DocCache {
+                path: path.to_string(),
+                doc,
+            });
+        }
+        let entry = cache.as_ref().unwrap();
+        f(&entry.doc)
+    }
+
+    /// Evict the cached document (call after writes/saves).
+    pub fn evict_doc() {
+        if let Ok(mut cache) = doc_cache().lock() {
+            *cache = None;
+        }
+    }
 
     fn map_err(e: impl std::fmt::Display) -> PdfError {
         let s = e.to_string();
@@ -223,72 +287,46 @@ mod engine {
     }
 
     pub fn page_count(path: &str) -> Result<u32, PdfError> {
-        let doc = PdfDocument::open(path).map_err(map_err)?;
-        let n = doc.page_count().map_err(map_err)?;
-        Ok(n as u32)
+        with_doc(path, |doc| {
+            let n = doc.page_count().map_err(map_err)?;
+            Ok(n as u32)
+        })
     }
 
     pub fn page_text(path: &str, page: u32) -> Result<String, PdfError> {
-        let doc = PdfDocument::open(path).map_err(map_err)?;
-        let p = doc.load_page(page as i32).map_err(map_err)?;
-        p.text(TextExtractOptions::default()).map_err(map_err)
+        with_doc(path, |doc| {
+            let p = doc.load_page(page as i32).map_err(map_err)?;
+            p.text(TextExtractOptions::default()).map_err(map_err)
+        })
     }
 
     pub fn search_page(path: &str, page: u32, needle: &str) -> Result<Vec<SearchHit>, PdfError> {
         if needle.is_empty() {
             return Ok(Vec::new());
         }
-        let doc = PdfDocument::open(path).map_err(map_err)?;
-        let p = doc.load_page(page as i32).map_err(map_err)?;
-        let hits = p.search(needle, 64).map_err(map_err)?;
-        Ok(hits
-            .iter()
-            .map(|q| {
-                let r = Rect::from(q.clone());
-                SearchHit {
-                    page,
-                    x0: r.x0,
-                    y0: r.y0,
-                    x1: r.x1,
-                    y1: r.y1,
-                }
-            })
-            .collect())
-    }
-
-    pub fn render_page(path: &str, page: u32, dpi: f32) -> Result<PageRender, PdfError> {
-        let doc = PdfDocument::open(path).map_err(map_err)?;
-        let p = doc.load_page(page as i32).map_err(map_err)?;
-        let scale = dpi / 72.0;
-        let pixmap = p
-            .to_pixmap(
-                &Matrix::new_scale(scale, scale),
-                &Colorspace::device_rgb(),
-                false,
-                true,
-            )
-            .map_err(map_err)?;
-        let mut png = Vec::new();
-        pixmap
-            .write_to(&mut png, ImageFormat::PNG)
-            .map_err(map_err)?;
-        Ok(PageRender {
-            page,
-            width: pixmap.width(),
-            height: pixmap.height(),
-            png_base64: B64.encode(png),
+        with_doc(path, |doc| {
+            let p = doc.load_page(page as i32).map_err(map_err)?;
+            let hits = p.search(needle, 64).map_err(map_err)?;
+            Ok(hits
+                .iter()
+                .map(|q| {
+                    let r = Rect::from(q.clone());
+                    SearchHit {
+                        page,
+                        x0: r.x0,
+                        y0: r.y0,
+                        x1: r.x1,
+                        y1: r.y1,
+                    }
+                })
+                .collect())
         })
     }
 
-    /// Render multiple pages in a single document open.  Reduces parse overhead
-    /// and avoids repeated I/O for overview thumbnails or batch previews.
-    pub fn render_pages_batch(req: &RenderPagesBatchRequest) -> Result<RenderPagesBatchResult, PdfError> {
-        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
-        let dpi = req.dpi.unwrap_or(144.0);
-        let scale = dpi / 72.0;
-        let mut pages = Vec::with_capacity(req.pages.len());
-        for &pg in &req.pages {
-            let p = doc.load_page(pg as i32).map_err(map_err)?;
+    pub fn render_page(path: &str, page: u32, dpi: f32) -> Result<PageRender, PdfError> {
+        with_doc(path, |doc| {
+            let p = doc.load_page(page as i32).map_err(map_err)?;
+            let scale = dpi / 72.0;
             let pixmap = p
                 .to_pixmap(
                     &Matrix::new_scale(scale, scale),
@@ -301,18 +339,100 @@ mod engine {
             pixmap
                 .write_to(&mut png, ImageFormat::PNG)
                 .map_err(map_err)?;
-            pages.push(PageRender {
-                page: pg,
+            Ok(PageRender {
+                page,
                 width: pixmap.width(),
                 height: pixmap.height(),
                 png_base64: B64.encode(png),
-            });
-        }
-        if let Some(out_path) = &req.out_path {
-            ensure_parent(out_path)?;
-            doc.save(out_path).map_err(map_err)?;
-        }
-        Ok(RenderPagesBatchResult { pages })
+            })
+        })
+    }
+
+    /// Render multiple pages in a single document open.  Reduces parse overhead
+    /// and avoids repeated I/O for overview thumbnails or batch previews.
+    pub fn render_pages_batch(req: &RenderPagesBatchRequest) -> Result<RenderPagesBatchResult, PdfError> {
+        with_doc(&req.path, |doc| {
+            let dpi = req.dpi.unwrap_or(144.0);
+            let scale = dpi / 72.0;
+            let mut pages = Vec::with_capacity(req.pages.len());
+            for &pg in &req.pages {
+                let p = doc.load_page(pg as i32).map_err(map_err)?;
+                let pixmap = p
+                    .to_pixmap(
+                        &Matrix::new_scale(scale, scale),
+                        &Colorspace::device_rgb(),
+                        false,
+                        true,
+                    )
+                    .map_err(map_err)?;
+                let mut png = Vec::new();
+                pixmap
+                    .write_to(&mut png, ImageFormat::PNG)
+                    .map_err(map_err)?;
+                pages.push(PageRender {
+                    page: pg,
+                    width: pixmap.width(),
+                    height: pixmap.height(),
+                    png_base64: B64.encode(png),
+                });
+            }
+            Ok(RenderPagesBatchResult { pages })
+        })
+    }
+
+    /// Combined load: page count + render + words in one document open.
+    /// Reduces 3 IPC round-trips to 1 — the biggest latency win for page navigation.
+    pub fn load_page(req: &LoadPageRequest) -> Result<LoadPageResult, PdfError> {
+        let dpi = req.dpi.unwrap_or(144.0);
+        with_doc(&req.path, |doc| {
+            let page_count = doc.page_count().map_err(map_err)? as u32;
+            let safe_page = req.page.min(page_count.saturating_sub(1));
+            let p = doc.load_page(safe_page as i32).map_err(map_err)?;
+            let scale = dpi / 72.0;
+            let pixmap = p
+                .to_pixmap(
+                    &Matrix::new_scale(scale, scale),
+                    &Colorspace::device_rgb(),
+                    false,
+                    true,
+                )
+                .map_err(map_err)?;
+            let mut png = Vec::new();
+            pixmap
+                .write_to(&mut png, ImageFormat::PNG)
+                .map_err(map_err)?;
+            let render = PageRender {
+                page: safe_page,
+                width: pixmap.width(),
+                height: pixmap.height(),
+                png_base64: B64.encode(png),
+            };
+            // Extract words from the same page object (already loaded).
+            let words = p
+                .words(TextExtractOptions::default())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|w| !w.text.trim().is_empty())
+                .map(|w| {
+                    let b = w.bounds;
+                    TextHit {
+                        page: safe_page,
+                        text: w.text,
+                        x0: b.x0,
+                        y0: b.y0,
+                        x1: b.x1,
+                        y1: b.y1,
+                        fontsize: b.height().abs().clamp(6.0, 72.0),
+                        annot_xref: None,
+                    }
+                })
+                .collect();
+            Ok(LoadPageResult {
+                page_count,
+                render,
+                words,
+            })
+        })
     }
 
     pub fn edit_text_run(req: &EditTextRequest) -> Result<(), PdfError> {
@@ -416,26 +536,27 @@ mod engine {
     }
 
     pub fn page_words(path: &str, page: u32) -> Result<Vec<TextHit>, PdfError> {
-        let doc = PdfDocument::open(path).map_err(map_err)?;
-        let p = doc.load_page(page as i32).map_err(map_err)?;
-        let words = p.words(TextExtractOptions::default()).map_err(map_err)?;
-        Ok(words
-            .into_iter()
-            .filter(|w| !w.text.trim().is_empty())
-            .map(|w| {
-                let b = w.bounds;
-                TextHit {
-                    page,
-                    text: w.text,
-                    x0: b.x0,
-                    y0: b.y0,
-                    x1: b.x1,
-                    y1: b.y1,
-                    fontsize: b.height().abs().clamp(6.0, 72.0),
-                    annot_xref: None,
-                }
-            })
-            .collect())
+        with_doc(path, |doc| {
+            let p = doc.load_page(page as i32).map_err(map_err)?;
+            let words = p.words(TextExtractOptions::default()).map_err(map_err)?;
+            Ok(words
+                .into_iter()
+                .filter(|w| !w.text.trim().is_empty())
+                .map(|w| {
+                    let b = w.bounds;
+                    TextHit {
+                        page,
+                        text: w.text,
+                        x0: b.x0,
+                        y0: b.y0,
+                        x1: b.x1,
+                        y1: b.y1,
+                        fontsize: b.height().abs().clamp(6.0, 72.0),
+                        annot_xref: None,
+                    }
+                })
+                .collect())
+        })
     }
 
     fn hit_freetext_at(
@@ -444,7 +565,7 @@ mod engine {
         x: f32,
         y: f32,
     ) -> Result<Option<TextHit>, PdfError> {
-        let doc = PdfDocument::open(path).map_err(map_err)?;
+        with_doc(path, |doc| {
         let pdf_page = doc.load_pdf_page(page as i32).map_err(map_err)?;
         let mut best: Option<(f32, TextHit)> = None;
         for annot in pdf_page.annotations() {
@@ -487,6 +608,7 @@ mod engine {
             }
         }
         Ok(best.map(|(_, h)| h))
+        }) // end with_doc
     }
 
     pub fn hit_test_text(
@@ -979,6 +1101,16 @@ mod stubs {
         Err(PdfError::EngineDisabled)
     }
     pub fn insert_blank_page(_: &InsertBlankPageRequest) -> Result<u32, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn evict_doc() {}
+    pub fn render_page_to_png_file(_: &str, _: u32, _: f32, _: &std::path::Path) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn has_text(_: &str, _: u32) -> Result<bool, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn load_page(_: &LoadPageRequest) -> Result<LoadPageResult, PdfError> {
         Err(PdfError::EngineDisabled)
     }
 }
