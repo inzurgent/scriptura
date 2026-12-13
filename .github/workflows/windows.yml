@@ -85,6 +85,7 @@ jobs:
       - name: Upload NSIS installer to release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
           EXE=src-tauri/target/release/bundle/nsis/Scriptura_*-setup.exe
           if [ ! -f "$EXE" ]; then echo "NSIS not found"; exit 1; fi
@@ -97,6 +98,7 @@ jobs:
       - name: Upload MSI installer to release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
           MSI=src-tauri/target/release/bundle/msi/Scriptura_*.msi
           if [ ! -f "$MSI" ]; then echo "MSI not found"; exit 1; fi
