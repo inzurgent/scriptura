@@ -1,0 +1,105 @@
+# Build Scriptura Flatpak and attach to the unified version GitHub Release.
+#
+# Triggers:
+#   - Push tag `v*` (e.g. v0.1.1) — same tag as Windows workflow
+#   - workflow_dispatch (manual; tag name input)
+#
+# Uses a flatpak-builder Docker container since GH runners lack it.
+
+name: Linux Flatpak
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/update (e.g. v0.1.1)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-flatpak:
+    name: Build Flatpak
+    runs-on: ubuntu-22.04
+    container:
+      # Debian-based container with flatpak-builder and GNOME SDK 49 toolchain.
+      image: ghcr.io/cytopia/flatpak:latest
+      options: --user flatpak
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Setup Rust (in-container)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          source "$HOME/.cargo/env"
+          rustc --version
+          cargo --version
+
+      - name: Install build deps (cmake, ninja, appstream)
+        run: |
+          apt-get update && apt-get install -y \
+            cmake ninja-build pkg-config libssl-dev libglib2.0-dev \
+            libxml2-utils appstream
+
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Flatpak bundle
+        run: |
+          source "$HOME/.cargo/env"
+          
+          # Clone the GNOME SDK and extensions we need
+          flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          
+          flatpak install --noninteractive flathub \
+            org.gnome.Platform//49 \
+            org.gnome.Sdk//49 \
+            org.freedesktop.Sdk.Extension.rust-stable//25.08 \
+            org.freedesktop.Sdk.Extension.node22//25.08 \
+            org.freedesktop.Sdk.Extension.llvm21//25.08 2>/dev/null || true
+          
+          # Build with flatpak-builder
+          mkdir -p .build .repo
+          flatpak-builder --user --disable-rofiles-fuse \
+            --repo=.repo .build packaging/flatpak/org.scriptura.Scriptura.yml
+          
+          # Create installable bundle
+          rm -f org.scriptura.Scriptura.flatpak
+          flatpak build-bundle .repo org.scriptura.Scriptura.flatpak org.scriptura.Scriptura
+          
+          SIZE="$(du -h org.scriptura.Scriptura.flatpak | awk '{print $1}')"
+          echo "Built: org.scriptura.Scriptura.flatpak ($SIZE)"
+
+      - name: Upload Flatpak artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: scriptura-linux-flatpak
+          path: org.scriptura.Scriptura.flatpak
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ steps.tag.outputs.name }}" \
+            org.scriptura.Scriptura.flatpak \
+            --clobber 2>/dev/null || true
