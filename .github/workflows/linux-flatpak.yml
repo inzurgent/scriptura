@@ -30,28 +30,29 @@ jobs:
   build-flatpak:
     name: Build Flatpak
     runs-on: ubuntu-22.04
-    container:
-      # Debian-based container with flatpak-builder and GNOME SDK 49 toolchain.
-      image: ghcr.io/cytopia/flatpak:latest
-      options: --user flatpak
+    # Run on a normal ubuntu runner — we install flatpak-builder + SDK extensions inside the job.
+    # Using a plain ubuntu runner avoids broken Docker images and gives us full control.
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           lfs: true
 
-      - name: Setup Rust (in-container)
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          source "$HOME/.cargo/env"
-          rustc --version
-          cargo --version
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
 
-      - name: Install build deps (cmake, ninja, appstream)
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install flatpak-builder and SDK deps
         run: |
-          apt-get update && apt-get install -y \
-            cmake ninja-build pkg-config libssl-dev libglib2.0-dev \
-            libxml2-utils appstream
+          sudo apt-get update
+          sudo apt-get install -y \
+            flatpak-builder flatpak appstream cmake ninja-build pkg-config \
+            libssl-dev libglib2.0-dev libxml2-utils libgtk-3-dev
 
       - name: Resolve release tag
         id: tag
@@ -67,10 +68,10 @@ jobs:
         run: |
           source "$HOME/.cargo/env"
           
-          # Clone the GNOME SDK and extensions we need
+          # Add Flathub remote and install SDK extensions
           flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           
-          flatpak install --noninteractive flathub \
+          flatpak install --user --noninteractive flathub \
             org.gnome.Platform//49 \
             org.gnome.Sdk//49 \
             org.freedesktop.Sdk.Extension.rust-stable//25.08 \
