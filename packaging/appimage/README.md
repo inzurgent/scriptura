@@ -30,6 +30,13 @@ Optional: install to `~/Applications/` or `/usr/local/bin/`.
 
 On **Bazzite**, Flatpak remains the primary install; AppImage is for other distros or a single-file binary.
 
+**Flatpak alternative:**
+
+```bash
+flatpak install --user --bundle Scriptura_0.1.11_amd64.flatpak
+flatpak run org.scriptura.Scriptura
+```
+
 ## Build (CI)
 
 GitHub Actions: [`.github/workflows/linux-appimage.yml`](../../.github/workflows/linux-appimage.yml)

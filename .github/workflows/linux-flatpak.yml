@@ -71,6 +71,10 @@ jobs:
         run: |
           source "$HOME/.cargo/env"
           
+          # Get version from Cargo.toml
+          VERSION=$(grep '^version' src-tauri/Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          
           # Install SDK extensions (system-level, remote already added)
           sudo flatpak install --noninteractive flathub \
             org.gnome.Platform//49 \
@@ -84,18 +88,19 @@ jobs:
           flatpak-builder --disable-rofiles-fuse \
             --repo=.repo .build packaging/flatpak/org.scriptura.Scriptura.yml
           
-          # Create installable bundle
-          rm -f org.scriptura.Scriptura.flatpak
-          sudo flatpak build-bundle .repo org.scriptura.Scriptura.flatpak org.scriptura.Scriptura
+          # Create installable bundle with versioned filename
+          BUNDLE="Scriptura_${VERSION}_amd64.flatpak"
+          rm -f "$BUNDLE"
+          sudo flatpak build-bundle .repo "$BUNDLE" org.scriptura.Scriptura
           
-          SIZE="$(du -h org.scriptura.Scriptura.flatpak | awk '{print $1}')"
-          echo "Built: org.scriptura.Scriptura.flatpak ($SIZE)"
+          SIZE="$(du -h "$BUNDLE" | awk '{print $1}')"
+          echo "Built: $BUNDLE ($SIZE)"
 
       - name: Upload Flatpak artifact
         uses: actions/upload-artifact@v4
         with:
           name: scriptura-linux-flatpak
-          path: org.scriptura.Scriptura.flatpak
+          path: Scriptura_${{ env.VERSION }}_amd64.flatpak
           if-no-files-found: error
 
       - name: Attach to GitHub Release
@@ -103,5 +108,5 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release upload "${{ steps.tag.outputs.name }}" \
-            org.scriptura.Scriptura.flatpak \
+            "Scriptura_${{ env.VERSION }}_amd64.flatpak" \
             --clobber 2>/dev/null || true

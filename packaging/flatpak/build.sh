@@ -6,9 +6,13 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 FP="$ROOT/packaging/flatpak"
 BUILD_DIR="${FLATPAK_BUILD_DIR:-$FP/.build}"
 REPO_DIR="${FLATPAK_REPO_DIR:-$FP/.repo}"
-BUNDLE="${FLATPAK_BUNDLE:-$FP/org.scriptura.Scriptura.flatpak}"
 MANIFEST="$FP/org.scriptura.Scriptura.yml"
 APP_ID="org.scriptura.Scriptura"
+
+# Version from Cargo.toml (strip quotes)
+VERSION=$(grep '^version' "$ROOT/src-tauri/Cargo.toml" | head -1 | sed 's/.*"\(.*\)".*/\1/')
+ARCH="amd64"
+BUNDLE="${FLATPAK_BUNDLE:-$FP/Scriptura_${VERSION}_${ARCH}.flatpak}"
 
 cd "$ROOT"
 
