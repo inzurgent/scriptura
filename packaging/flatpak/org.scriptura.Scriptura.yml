@@ -177,7 +177,7 @@ modules:
           install -Dm644 packaging/flatpak/tessdata/pdf.ttf /app/share/tessdata/pdf.ttf
         fi
     sources:
-      # GitHub repo — flatpak-builder clones and checks out main directly.
+      # Local git tree (committed files only). build.sh can rewrite to GitHub URL+commit.
       - type: git
-        url: https://github.com/inzurgent/scriptura.git
+        path: ../..
         branch: main
