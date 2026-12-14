@@ -101,21 +101,28 @@ export function SignaturesModal({
     lastPt.current = canvasPos(e);
   }
 
-  function onDrawMove(e: React.PointerEvent<HTMLCanvasElement>) {
-    if (!drawingRef.current) return;
+  /** Draw one segment to (x, y). Skips duplicates: the frame handler and the
+   *  window-level listener below can both fire for the same physical move. */
+  function drawSegment(x: number, y: number) {
+    const prev = lastPt.current;
+    if (prev && prev.x === x && prev.y === y) return;
     const c = canvasRef.current;
     const ctx = c?.getContext("2d");
     if (!c || !ctx) return;
-    const pt = canvasPos(e);
-    const prev = lastPt.current;
     if (prev) {
       ctx.beginPath();
       ctx.moveTo(prev.x, prev.y);
-      ctx.lineTo(pt.x, pt.y);
+      ctx.lineTo(x, y);
       ctx.stroke();
       setHasInk(true);
     }
-    lastPt.current = pt;
+    lastPt.current = { x, y };
+  }
+
+  function onDrawMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!drawingRef.current) return;
+    const pt = canvasPos(e);
+    drawSegment(pt.x, pt.y);
   }
 
   function onDrawUp() {
@@ -123,6 +130,36 @@ export function SignaturesModal({
     setDrawing(false);
     lastPt.current = null;
   }
+
+  // Window-level safety net (same fix as the page freehand stroke): if pointer
+  // capture is dropped mid-stroke — seen on Windows WebView2 — the canvas's
+  // own pointermove/pointerup stop firing and the stroke dies. These listeners
+  // keep appending points and finalize the stroke on release anywhere.
+  useEffect(() => {
+    if (!drawing) return;
+    const onMove = (ev: PointerEvent) => {
+      if (!drawingRef.current) return;
+      const c = canvasRef.current;
+      if (!c) return;
+      const r = c.getBoundingClientRect();
+      const x = ((ev.clientX - r.left) / r.width) * c.width;
+      const y = ((ev.clientY - r.top) / r.height) * c.height;
+      drawSegment(x, y);
+    };
+    const onUp = () => {
+      if (!drawingRef.current) return;
+      onDrawUp();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawing]);
 
   async function saveDrawn() {
     const c = canvasRef.current;
@@ -246,7 +283,6 @@ export function SignaturesModal({
             onPointerMove={onDrawMove}
             onPointerUp={onDrawUp}
             onPointerCancel={onDrawUp}
-            onPointerLeave={onDrawUp}
           />
           <div className="modal-actions sign-draw-actions">
             <button type="button" className="btn-secondary" onClick={clearCanvas}>
