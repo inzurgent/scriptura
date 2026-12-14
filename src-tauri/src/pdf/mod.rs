@@ -1077,7 +1077,7 @@ mod engine {
     /// Move a sticky note to a new position (by xref).
     pub fn move_note(req: &MoveNoteRequest) -> Result<(), PdfError> {
         let doc = PdfDocument::open(&req.path).map_err(map_err)?;
-        let mut page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
         let mut annot = find_note(&page, req.xref)?;
         // Get current rect to preserve size
         let old_rect = annot.rect().map_err(map_err)?;
@@ -1164,8 +1164,15 @@ mod engine {
                 }
             }
         };
-        let rect = Rect::new(req.x, req.y, req.x + w, req.y + h);
         let mut page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        // The whole UI works in page space (top-left origin, y down). mupdf-rs
+        // converts that for annotations and Shape via the inverse page CTM,
+        // but insert_image writes raw content-stream coordinates (PDF user
+        // space: bottom-left origin, y up). Without the same conversion the
+        // image lands mirrored — the signature appears "in an entirely other
+        // place".
+        let page_rect = Rect::new(req.x, req.y, req.x + w, req.y + h);
+        let rect = page_rect_to_user_space(&page, page_rect)?;
         page.insert_image(
             &mut doc,
             rect,
@@ -1175,6 +1182,17 @@ mod engine {
         .map_err(map_err)?;
         ensure_parent(&req.out_path)?;
         doc.save(&req.out_path).map_err(map_err)
+    }
+
+    /// Convert a page-space rect (top-left origin, y down — what the UI uses)
+    /// to PDF user space (bottom-left origin, y up) exactly the way mupdf-rs
+    /// does for annotations and Shape: multiply by the inverse page CTM.
+    fn page_rect_to_user_space(page: &PdfPage, rect: Rect) -> Result<Rect, PdfError> {
+        let ctm = page.ctm().map_err(map_err)?;
+        let inv = ctm
+            .invert()
+            .ok_or(PdfError::Message("page transform is not invertible".into()))?;
+        Ok(rect.transform(&inv))
     }
 
     pub fn insert_blank_page(req: &InsertBlankPageRequest) -> Result<u32, PdfError> {
@@ -1323,3 +1341,102 @@ mod stubs {
 
 #[cfg(not(feature = "pdf-engine"))]
 pub use stubs::*;
+
+#[cfg(all(test, feature = "pdf-engine"))]
+mod tests {
+    use super::engine::*;
+    use mupdf::{Colorspace, ImageFormat, Matrix, Pixmap, Size};
+    use mupdf::pdf::PdfDocument;
+
+    /// The whole UI works in page space (top-left origin, y down) — the same
+    /// coords every overlay (text, notes, highlight, ink) uses. insert_image
+    /// must place the image where the user clicked, not mirrored toward the
+    /// bottom of the page (raw PDF user-space coords). Regression test for
+    /// the misplaced-signature bug.
+    #[test]
+    fn insert_image_places_at_page_space_position() {
+        let dir = std::env::temp_dir()
+            .join(format!("scriptura-insert-image-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc_path = dir.join("doc.pdf");
+        let out_path = dir.join("out.pdf");
+        let img_path = dir.join("red.png");
+
+        // Solid red 8x8 PNG, built with MuPDF itself.
+        {
+            let cs = Colorspace::device_rgb();
+            let mut pm = Pixmap::new(&cs, 0, 0, 8, 8, false).unwrap();
+            let n = pm.n() as usize;
+            let stride = pm.stride() as usize;
+            let buf = pm.samples_mut();
+            for row in 0..8usize {
+                for col in 0..8usize {
+                    let i = row * stride + col * n;
+                    buf[i] = 255; // R
+                    if n > 2 {
+                        buf[i + 1] = 0; // G
+                        buf[i + 2] = 0; // B
+                    }
+                }
+            }
+            pm.save_as(img_path.to_str().unwrap(), ImageFormat::PNG).unwrap();
+        }
+
+        // Blank US Letter page (612 x 792).
+        {
+            let mut doc = PdfDocument::new();
+            let _page = doc.new_page(Size::new(612.0, 792.0)).unwrap();
+            doc.save(doc_path.to_str().unwrap()).unwrap();
+        }
+
+        // Insert a 100x100 red block at page-space (50, 50) — near the TOP-left.
+        insert_image(&super::InsertImageRequest {
+            path: doc_path.to_str().unwrap().into(),
+            page: 0,
+            image_path: img_path.to_str().unwrap().into(),
+            x: 50.0,
+            y: 50.0,
+            width: Some(100.0),
+            height: Some(100.0),
+            out_path: out_path.to_str().unwrap().into(),
+        })
+        .unwrap();
+
+        // Render 1:1 and inspect pixels.
+        let doc = PdfDocument::open(out_path.to_str().unwrap()).unwrap();
+        let page = doc.load_page(0).unwrap();
+        let pm = page
+            .to_pixmap(
+                &Matrix::new_scale(1.0, 1.0),
+                &Colorspace::device_rgb(),
+                false,
+                true,
+            )
+            .unwrap();
+        let h = pm.height() as i32;
+        let stride = pm.stride() as usize;
+        let n = pm.n() as usize;
+        let samples = pm.samples();
+        let px = |x: i32, y: i32| -> (u8, u8, u8) {
+            let i = y as usize * stride + x as usize * n;
+            (samples[i], samples[i + 1], samples[i + 2])
+        };
+        let is_red = |c: (u8, u8, u8)| c.0 > 200 && c.1 < 60 && c.2 < 60;
+
+        // Inside the requested block (top-left area) must be red.
+        assert!(
+            is_red(px(100, 100)),
+            "image not at page-space (50,50)-(150,150): pixel (100,100) = {:?}",
+            px(100, 100)
+        );
+        // The mirrored position (same x, near the BOTTOM) must NOT be red.
+        assert!(
+            !is_red(px(100, h - 100)),
+            "image mirrored toward the bottom: pixel (100,{}) = {:?}",
+            h - 100,
+            px(100, h - 100)
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
