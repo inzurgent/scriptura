@@ -27,6 +27,16 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.13" date="2026-12-14">
+      <description>
+        <p>Global undo/redo for PDF edits (Ctrl+Z / Ctrl+Shift+Z, toolbar buttons). Path-based history — fixes blank-page corruption on undo.</p>
+      </description>
+    </release>
+    <release version="0.1.12" date="2026-12-13">
+      <description>
+        <p>Performance: thread-local document cache, combined page-load IPC. MSI builds retained.</p>
+      </description>
+    </release>
     <release version="0.1.11" date="2026-12-13">
       <description>
         <p>OCR progress reporting (page-by-page updates), MSI Windows builds, signature path safety on Windows/UNC/junctions, contributing guide.</p>
