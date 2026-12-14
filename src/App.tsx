@@ -842,17 +842,16 @@ function App() {
     try {
       await ensureWorkRoot();
       const snap = joinFsPath(workRoot, `undo-${Date.now()}-${workSeq++}.pdf`);
-      console.log("[SNAPSHOT] Copying from:", path, "to:", snap);
       await invoke("fs_copy", { from: path, to: snap });
       // Verify the snapshot was created and has content.
       const stat = await invoke<{ size: number }>("fs_stat", { path: snap });
-      console.log("[SNAPSHOT] Success, size:", stat.size);
       if (stat.size === 0) {
-        console.warn("[SNAPSHOT] Warning: snapshot is empty!");
+        throw new Error("Snapshot file is empty");
       }
       return snap;
     } catch (e) {
-      console.error("[SNAPSHOT] Failed:", e);
+      // Store error for debug display
+      (window as any).__snapshotError = String(e);
       return null;
     }
   }
@@ -975,7 +974,8 @@ function App() {
     // Show debug status AFTER mutation completes
     if (ok) {
       const stackSize = undoStackRef.current.length;
-      setStatus(`DEBUG: Mutation complete. Undo stack: ${stackSize} items. Path: ${path}`);
+      const snapError = (window as any).__snapshotError || "none";
+      setStatus(`DEBUG: Mutation complete. Undo stack: ${stackSize} items. Snapshot error: ${snapError}`);
     }
     return ok ? out : undefined;
   }
