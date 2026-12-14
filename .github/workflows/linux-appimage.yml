@@ -96,7 +96,7 @@ jobs:
         with:
           name: scriptura-linux-appimage
           path: |
-            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/Scriptura_*.AppImage
           if-no-files-found: error
 
       - name: Create Linux release (if missing) and upload AppImage
@@ -115,6 +115,8 @@ jobs:
               --notes "Linux builds for Scriptura ${BASE}: AppImage and Flatpak." || true
             gh release view "$REL" >/dev/null 2>&1 || { echo "Failed to create $REL"; exit 1; }
           fi
-          APPIMAGE=$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' -type f | head -1)
+          # Match only the built app — tauri also drops the downloaded
+          # linuxdeploy plugin AppImage into the same directory.
+          APPIMAGE=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name 'Scriptura_*.AppImage' -type f | head -1)
           if [ -z "$APPIMAGE" ] || [ ! -f "$APPIMAGE" ]; then echo "AppImage not found"; exit 1; fi
           gh release upload "$REL" "$APPIMAGE" --clobber
