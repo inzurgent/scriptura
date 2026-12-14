@@ -861,15 +861,15 @@ function App() {
     const redoEntry = path;
     setBusy(true);
     try {
-      console.log("[UNDO] Restoring from:", prev, "to:", path);
+      // Debug: show what we're restoring
+      setStatus(`DEBUG UNDO: Restoring from ${prev} to ${path}`);
       await invoke("fs_copy", { from: prev, to: path });
       setUndoStack(newStack);
       setRedoStack((r) => [...r, redoEntry]);
       await refresh(path, page);
       setStatus(t(locale, "done") + ": undo");
     } catch (e) {
-      console.error("[UNDO] Failed:", e);
-      setStatus(String(e));
+      setStatus(`DEBUG UNDO FAILED: ${String(e)}`);
     } finally {
       setBusy(false);
     }
