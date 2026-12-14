@@ -861,15 +861,13 @@ function App() {
     const redoEntry = path;
     setBusy(true);
     try {
-      // Debug: show what we're restoring
-      setStatus(`DEBUG UNDO: Restoring from ${prev} to ${path}`);
       await invoke("fs_copy", { from: prev, to: path });
       setUndoStack(newStack);
       setRedoStack((r) => [...r, redoEntry]);
       await refresh(path, page);
       setStatus(t(locale, "done") + ": undo");
     } catch (e) {
-      setStatus(`DEBUG UNDO FAILED: ${String(e)}`);
+      setStatus(String(e));
     } finally {
       setBusy(false);
     }
@@ -966,12 +964,7 @@ function App() {
         scheduleDefaultZoom();
       }
     });
-    // Show debug status AFTER mutation completes
-    if (ok) {
-      const stackSize = undoStackRef.current.length;
-      const snapError = (window as any).__snapshotError || "none";
-      setStatus(`DEBUG: Mutation complete. Undo stack: ${stackSize} items. Snapshot error: ${snapError}`);
-    }
+
     return ok ? out : undefined;
   }
 
