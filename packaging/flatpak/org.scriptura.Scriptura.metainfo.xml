@@ -27,6 +27,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.16" date="2026-12-14">
+      <description>
+        <p>Signatures and inserted images now land where you place them (previously mirrored toward the bottom of the page). Freehand ink no longer dies mid-stroke on Windows. Windows and Linux artifacts ship as separate releases.</p>
+      </description>
+    </release>
     <release version="0.1.13" date="2026-12-14">
       <description>
         <p>Global undo/redo for PDF edits (Ctrl+Z / Ctrl+Shift+Z, toolbar buttons). Path-based history — fixes blank-page corruption on undo.</p>
