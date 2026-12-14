@@ -836,35 +836,27 @@ function App() {
 
   const MAX_UNDO = 20;
 
-  /** Snapshot the current file into the work dir for undo. Returns snapshot path or null. */
-  async function snapshotForUndo(): Promise<string | null> {
-    if (!path) return null;
-    try {
-      await ensureWorkRoot();
-      const snap = joinFsPath(workRoot, `undo-${Date.now()}-${workSeq++}.pdf`);
-      await invoke("fs_copy", { from: path, to: snap });
-      return snap;
-    } catch (e) {
-      // Store error for debug display
-      (window as any).__snapshotError = String(e);
-      return null;
-    }
-  }
+  // Undo/redo are path-based: every mutation already writes to a NEW immutable
+  // work file, so we just track the sequence of file paths and switch `path`
+  // between them. No file copying — overwriting the file MuPDF has open would
+  // corrupt the lazily-loaded page content (blank render).
 
-  /** Global undo: restore the last snapshot. */
+  /** Global undo: switch back to the previous file in the history. */
   async function doGlobalUndo() {
     const stack = undoStackRef.current;
     if (stack.length === 0 || !path) return;
     const prev = stack[stack.length - 1];
     const newStack = stack.slice(0, -1);
-    // Current file becomes the redo entry.
     const redoEntry = path;
     setBusy(true);
     try {
-      await invoke("fs_copy", { from: prev, to: path });
       setUndoStack(newStack);
+      undoStackRef.current = newStack;
       setRedoStack((r) => [...r, redoEntry]);
-      await refresh(path, page);
+      redoStackRef.current = [...redoStackRef.current, redoEntry];
+      setPath(prev);
+      pathRef.current = prev;
+      await refresh(prev, page);
       setStatus(t(locale, "done") + ": undo");
     } catch (e) {
       setStatus(String(e));
@@ -873,7 +865,7 @@ function App() {
     }
   }
 
-  /** Global redo: restore the next snapshot. */
+  /** Global redo: switch forward to the next file in the history. */
   async function doGlobalRedo() {
     const stack = redoStackRef.current;
     if (stack.length === 0 || !path) return;
@@ -882,10 +874,13 @@ function App() {
     const undoEntry = path;
     setBusy(true);
     try {
-      await invoke("fs_copy", { from: next, to: path });
       setRedoStack(newStack);
+      redoStackRef.current = newStack;
       setUndoStack((u) => [...u, undoEntry]);
-      await refresh(path, page);
+      undoStackRef.current = [...undoStackRef.current, undoEntry];
+      setPath(next);
+      pathRef.current = next;
+      await refresh(next, page);
       setStatus(t(locale, "done") + ": redo");
     } catch (e) {
       setStatus(String(e));
@@ -928,22 +923,18 @@ function App() {
         return undefined;
       }
     }
-    // Snapshot current state for undo before mutating.
+    // Record the current file path for undo. Each mutation writes to a NEW
+    // immutable work file, so the pre-mutation path is already a valid restore
+    // point — no file copy needed.
     if (!opts?.skipUndo && path) {
-      const snap = await snapshotForUndo();
-      if (snap) {
-        setUndoStack((u) => {
-          const next = u.length >= MAX_UNDO ? [...u.slice(1), snap] : [...u, snap];
-          undoStackRef.current = next;
-          return next;
-        });
-        // Any new mutation clears the redo stack.
-        setRedoStack([]);
-        redoStackRef.current = [];
-      } else {
-        // Snapshot failed - log this
-        console.error("DEBUG: snapshotForUndo returned null");
-      }
+      setUndoStack((u) => {
+        const next = u.length >= MAX_UNDO ? [...u.slice(1), path] : [...u, path];
+        undoStackRef.current = next;
+        return next;
+      });
+      // Any new mutation clears the redo stack.
+      setRedoStack([]);
+      redoStackRef.current = [];
     }
     const out = opts?.outPath ?? workOut(label);
     const ok = await withWork(label, async () => {
