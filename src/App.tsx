@@ -842,9 +842,12 @@ function App() {
     try {
       await ensureWorkRoot();
       const snap = joinFsPath(workRoot, `undo-${Date.now()}-${workSeq++}.pdf`);
+      console.log("[SNAPSHOT] Copying from:", path, "to:", snap);
       await invoke("fs_copy", { from: path, to: snap });
+      console.log("[SNAPSHOT] Success");
       return snap;
-    } catch {
+    } catch (e) {
+      console.error("[SNAPSHOT] Failed:", e);
       return null;
     }
   }
@@ -859,12 +862,14 @@ function App() {
     const redoEntry = path;
     setBusy(true);
     try {
+      console.log("[UNDO] Restoring from:", prev, "to:", path);
       await invoke("fs_copy", { from: prev, to: path });
       setUndoStack(newStack);
       setRedoStack((r) => [...r, redoEntry]);
       await refresh(path, page);
       setStatus(t(locale, "done") + ": undo");
     } catch (e) {
+      console.error("[UNDO] Failed:", e);
       setStatus(String(e));
     } finally {
       setBusy(false);
