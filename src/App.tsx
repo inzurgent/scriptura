@@ -937,24 +937,24 @@ function App() {
       }
     }
     // Snapshot current state for undo before mutating.
-    console.log("[APPLY_MUTATION] label:", label, "path:", path, "skipUndo:", opts?.skipUndo);
     if (!opts?.skipUndo && path) {
-      console.log("[APPLY_MUTATION] Taking snapshot...");
       const snap = await snapshotForUndo();
-      console.log("[APPLY_MUTATION] Snapshot result:", snap);
       if (snap) {
         setUndoStack((u) => {
           const next = u.length >= MAX_UNDO ? [...u.slice(1), snap] : [...u, snap];
           undoStackRef.current = next;
-          console.log("[APPLY_MUTATION] Undo stack now:", next.length, "items");
           return next;
         });
         // Any new mutation clears the redo stack.
         setRedoStack([]);
         redoStackRef.current = [];
+        // Show visible debug message
+        setStatus(`DEBUG: Snapshot created, undo stack: ${undoStackRef.current.length} items`);
+      } else {
+        setStatus("DEBUG: Snapshot FAILED");
       }
     } else {
-      console.log("[APPLY_MUTATION] Skipping snapshot - skipUndo:", opts?.skipUndo, "path:", path);
+      setStatus(`DEBUG: Skipping snapshot (skipUndo=${opts?.skipUndo}, path=${path ? "set" : "empty"})`);
     }
     const out = opts?.outPath ?? workOut(label);
     const ok = await withWork(label, async () => {
