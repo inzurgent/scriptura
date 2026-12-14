@@ -1,7 +1,10 @@
-# Build Scriptura Windows NSIS and attach to the unified version GitHub Release.
+# Build Scriptura Windows installers (NSIS + MSI) and attach them to a
+# Windows-only GitHub Release (tag `vX.Y.Z-windows`). Linux builds get their
+# own release (tag `vX.Y.Z-linux`) from the Linux workflows — Windows and
+# Linux releases are kept separate.
 #
 # Triggers:
-#   - Push tag `v*` (e.g. v0.1.1) — same tag as AppImage workflow
+#   - Push tag `v*` (e.g. v0.1.1) — one push builds Windows + Linux
 #   - workflow_dispatch (manual; tag name input)
 #
 # Needs: Actions → General → Workflow permissions → Read and write.
@@ -30,6 +33,9 @@ jobs:
   build-windows:
     name: Build Windows NSIS
     runs-on: windows-latest
+    # Only the base version tag (vX.Y.Z) triggers builds. The platform release
+    # tags we create (vX.Y.Z-windows / -linux) must not re-trigger a build.
+    if: ${{ !endsWith(github.ref, '-windows') && !endsWith(github.ref, '-linux') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -82,6 +88,23 @@ jobs:
           npm ci --legacy-peer-deps
           npx tauri build --bundles nsis,msi
 
+      - name: Create Windows release (if missing)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          BASE="${{ steps.tag.outputs.name }}"
+          REL="${BASE}-windows"
+          if gh release view "$REL" >/dev/null 2>&1; then
+            echo "Release $REL already exists — uploading to it."
+          else
+            TARGET=$(git rev-list -n 1 "$BASE" 2>/dev/null || echo "${GITHUB_SHA}")
+            gh release create "$REL" --target "$TARGET" \
+              --title "Scriptura ${BASE} — Windows" \
+              --notes "Windows installers for Scriptura ${BASE}: NSIS setup (.exe) and MSI (.msi)." || true
+            gh release view "$REL" >/dev/null 2>&1 || { echo "Failed to create $REL"; exit 1; }
+          fi
+
       - name: Upload NSIS installer to release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -89,7 +112,7 @@ jobs:
         run: |
           EXE=$(find src-tauri/target/release/bundle/nsis -name '*.exe' -type f | head -1)
           if [ -z "$EXE" ] || [ ! -f "$EXE" ]; then echo "NSIS not found"; exit 1; fi
-          gh release upload "${{ steps.tag.outputs.name }}" "$EXE" --clobber
+          gh release upload "${{ steps.tag.outputs.name }}-windows" "$EXE" --clobber
 
       - name: Upload MSI installer to release
         env:
@@ -98,4 +121,4 @@ jobs:
         run: |
           MSI=$(find src-tauri/target/release/bundle/msi -name '*.msi' -type f | head -1)
           if [ -z "$MSI" ] || [ ! -f "$MSI" ]; then echo "MSI not found"; exit 1; fi
-          gh release upload "${{ steps.tag.outputs.name }}" "$MSI" --clobber
+          gh release upload "${{ steps.tag.outputs.name }}-windows" "$MSI" --clobber

@@ -1,7 +1,9 @@
-# Build Scriptura Flatpak and attach to the unified version GitHub Release.
+# Build Scriptura Flatpak and attach it to the Linux-only GitHub Release
+# (tag `vX.Y.Z-linux`), shared with the AppImage workflow. Windows builds get
+# their own release (tag `vX.Y.Z-windows`) — kept separate.
 #
 # Triggers:
-#   - Push tag `v*` (e.g. v0.1.1) — same tag as Windows workflow
+#   - Push tag `v*` (e.g. v0.1.1) — one push builds Windows + Linux
 #   - workflow_dispatch (manual; tag name input)
 #
 # Uses a flatpak-builder Docker container since GH runners lack it.
@@ -30,6 +32,9 @@ jobs:
   build-flatpak:
     name: Build Flatpak
     runs-on: ubuntu-22.04
+    # Only the base version tag (vX.Y.Z) triggers builds. The platform release
+    # tags we create (vX.Y.Z-windows / -linux) must not re-trigger a build.
+    if: ${{ !endsWith(github.ref, '-windows') && !endsWith(github.ref, '-linux') }}
     # Run on a normal ubuntu runner — we install flatpak-builder + SDK extensions inside the job.
     # Using a plain ubuntu runner avoids broken Docker images and gives us full control.
     steps:
@@ -113,10 +118,19 @@ jobs:
           path: Scriptura_${{ env.VERSION }}_amd64.flatpak
           if-no-files-found: error
 
-      - name: Attach to GitHub Release
+      - name: Attach Flatpak to Linux release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "${{ steps.tag.outputs.name }}" \
-            "Scriptura_${{ env.VERSION }}_amd64.flatpak" \
-            --clobber 2>/dev/null || true
+          BASE="${{ steps.tag.outputs.name }}"
+          REL="${BASE}-linux"
+          if gh release view "$REL" >/dev/null 2>&1; then
+            echo "Release $REL already exists — uploading to it."
+          else
+            TARGET=$(git rev-list -n 1 "$BASE" 2>/dev/null || echo "${GITHUB_SHA}")
+            gh release create "$REL" --target "$TARGET" \
+              --title "Scriptura ${BASE} — Linux" \
+              --notes "Linux builds for Scriptura ${BASE}: AppImage and Flatpak." || true
+            gh release view "$REL" >/dev/null 2>&1 || { echo "Failed to create $REL"; exit 1; }
+          fi
+          gh release upload "$REL" "Scriptura_${{ env.VERSION }}_amd64.flatpak" --clobber

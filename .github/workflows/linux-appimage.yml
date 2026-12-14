@@ -1,7 +1,9 @@
-# Build Scriptura Linux AppImage and attach to the unified version GitHub Release.
+# Build Scriptura Linux AppImage and attach it to the Linux-only GitHub
+# Release (tag `vX.Y.Z-linux`), shared with the Flatpak workflow. Windows
+# builds get their own release (tag `vX.Y.Z-windows`) — kept separate.
 #
 # Triggers:
-#   - Push tag `v*` (e.g. v0.1.1) — same tag as Windows workflow
+#   - Push tag `v*` (e.g. v0.1.1) — one push builds Windows + Linux
 #   - workflow_dispatch (manual; tag name input)
 #
 # Needs: Actions → General → Workflow permissions → Read and write.
@@ -30,6 +32,9 @@ jobs:
   build-appimage:
     name: Build Linux AppImage
     runs-on: ubuntu-22.04
+    # Only the base version tag (vX.Y.Z) triggers builds. The platform release
+    # tags we create (vX.Y.Z-windows / -linux) must not re-trigger a build.
+    if: ${{ !endsWith(github.ref, '-windows') && !endsWith(github.ref, '-linux') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,21 +86,10 @@ jobs:
           fi
 
       - name: Build Tauri (AppImage)
-        uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Avoid strip failures on some Ubuntu binutils + AppImage toolchains.
           NO_STRIP: true
-        with:
-          tagName: ${{ steps.tag.outputs.name }}
-          releaseName: "Scriptura ${{ steps.tag.outputs.name }}"
-          releaseBody: |
-            Unified Scriptura release — Flatpak, Windows NSIS/MSI, and Linux AppImage assets.
-
-            See the [release page](https://github.com/inzurgent/scriptura/releases/tag/${{ steps.tag.outputs.name }}) Assets for each platform.
-          releaseDraft: false
-          prerelease: false
-          args: --bundles appimage
+        run: npx tauri build --bundles appimage
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -104,3 +98,23 @@ jobs:
           path: |
             src-tauri/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
+
+      - name: Create Linux release (if missing) and upload AppImage
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          BASE="${{ steps.tag.outputs.name }}"
+          REL="${BASE}-linux"
+          if gh release view "$REL" >/dev/null 2>&1; then
+            echo "Release $REL already exists — uploading to it."
+          else
+            TARGET=$(git rev-list -n 1 "$BASE" 2>/dev/null || echo "${GITHUB_SHA}")
+            gh release create "$REL" --target "$TARGET" \
+              --title "Scriptura ${BASE} — Linux" \
+              --notes "Linux builds for Scriptura ${BASE}: AppImage and Flatpak." || true
+            gh release view "$REL" >/dev/null 2>&1 || { echo "Failed to create $REL"; exit 1; }
+          fi
+          APPIMAGE=$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' -type f | head -1)
+          if [ -z "$APPIMAGE" ] || [ ! -f "$APPIMAGE" ]; then echo "AppImage not found"; exit 1; fi
+          gh release upload "$REL" "$APPIMAGE" --clobber
