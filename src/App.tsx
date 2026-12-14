@@ -302,6 +302,11 @@ function App() {
   /** Canonical path Save overwrites; null means Save must prompt (Save As). */
   const [saveTarget, setSaveTarget] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  /** File-level undo/redo: stacks of snapshot paths in the work dir. */
+  const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [redoStack, setRedoStack] = useState<string[]>([]);
+  const undoStackRef = useRef<string[]>([]);
+  const redoStackRef = useRef<string[]>([]);
   const [page, setPage] = useState(0);
   const [pageCount, setPageCount] = useState(0);
   const [render, setRender] = useState<PageRender | null>(null);
@@ -415,6 +420,13 @@ function App() {
   }, [dirty]);
 
   useEffect(() => {
+    undoStackRef.current = undoStack;
+  }, [undoStack]);
+  useEffect(() => {
+    redoStackRef.current = redoStack;
+  }, [redoStack]);
+
+  useEffect(() => {
     localeRef.current = locale;
   }, [locale]);
 
@@ -487,6 +499,24 @@ function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [textBox, boxTextHistoryIndex, boxTextHistory]);
+
+  // Global Ctrl+Z / Ctrl+Shift+Z for file-level undo/redo (when no text box is active).
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (textBox) return; // text box handler takes priority
+      const mod = ev.ctrlKey || ev.metaKey;
+      if (!mod) return;
+      if (ev.key === "z" && !ev.shiftKey) {
+        ev.preventDefault();
+        doGlobalUndo();
+      } else if ((ev.key === "y" || (ev.key === "z" && ev.shiftKey))) {
+        ev.preventDefault();
+        doGlobalRedo();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [textBox]);
 
   useEffect(() => {
     applyResolvedTheme(resolveTheme(themePref));
@@ -716,6 +746,7 @@ function App() {
       setPath(docPath);
       setSaveTarget(docPath);
       setDirty(false);
+      clearUndoStacks();
       wantDefaultZoomRef.current = true;
       await refresh(docPath, 0);
       scheduleDefaultZoom();
@@ -803,6 +834,72 @@ function App() {
     }
   }
 
+  const MAX_UNDO = 20;
+
+  /** Snapshot the current file into the work dir for undo. Returns snapshot path or null. */
+  async function snapshotForUndo(): Promise<string | null> {
+    if (!path) return null;
+    try {
+      await ensureWorkRoot();
+      const snap = joinFsPath(workRoot, `undo-${Date.now()}-${workSeq++}.pdf`);
+      await invoke("fs_copy", { from: path, to: snap });
+      return snap;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Global undo: restore the last snapshot. */
+  async function doGlobalUndo() {
+    const stack = undoStackRef.current;
+    if (stack.length === 0 || !path) return;
+    const prev = stack[stack.length - 1];
+    const newStack = stack.slice(0, -1);
+    // Current file becomes the redo entry.
+    const redoEntry = path;
+    setBusy(true);
+    try {
+      await invoke("fs_copy", { from: prev, to: path });
+      setUndoStack(newStack);
+      setRedoStack((r) => [...r, redoEntry]);
+      await refresh(path, page);
+      setStatus(t(locale, "done") + ": undo");
+    } catch (e) {
+      setStatus(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Global redo: restore the next snapshot. */
+  async function doGlobalRedo() {
+    const stack = redoStackRef.current;
+    if (stack.length === 0 || !path) return;
+    const next = stack[stack.length - 1];
+    const newStack = stack.slice(0, -1);
+    const undoEntry = path;
+    setBusy(true);
+    try {
+      await invoke("fs_copy", { from: next, to: path });
+      setRedoStack(newStack);
+      setUndoStack((u) => [...u, undoEntry]);
+      await refresh(path, page);
+      setStatus(t(locale, "done") + ": redo");
+    } catch (e) {
+      setStatus(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Clear undo/redo stacks (called on open/close document). */
+  function clearUndoStacks() {
+    setUndoStack([]);
+    setRedoStack([]);
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+  }
+
   async function applyMutation(
     label: string,
     write: (out: string) => Promise<void>,
@@ -813,6 +910,8 @@ function App() {
       outPath?: string;
       /** After write, bind Save to outPath (scanned files land in Documents/scan). */
       bindSaveTarget?: boolean;
+      /** Skip undo snapshot (e.g. for scan merges that are already external). */
+      skipUndo?: boolean;
     },
   ): Promise<string | undefined> {
     if (!path && !opts?.clearSaveTarget && !opts?.outPath && !opts?.bindSaveTarget) {
@@ -825,6 +924,20 @@ function App() {
       } catch (err) {
         setStatus(String(err));
         return undefined;
+      }
+    }
+    // Snapshot current state for undo before mutating.
+    if (!opts?.skipUndo && path) {
+      const snap = await snapshotForUndo();
+      if (snap) {
+        setUndoStack((u) => {
+          const next = u.length >= MAX_UNDO ? [...u.slice(1), snap] : [...u, snap];
+          undoStackRef.current = next;
+          return next;
+        });
+        // Any new mutation clears the redo stack.
+        setRedoStack([]);
+        redoStackRef.current = [];
       }
     }
     const out = opts?.outPath ?? workOut(label);
@@ -2083,6 +2196,26 @@ function App() {
             onClick={reloadDoc}
           >
             {t(locale, "reload")}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !path || undoStack.length === 0}
+            onClick={doGlobalUndo}
+            title={`${t(locale, "undo")} (Ctrl+Z)`}
+            aria-label={t(locale, "undo")}
+          >
+            ↩
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy || !path || redoStack.length === 0}
+            onClick={doGlobalRedo}
+            title={`${t(locale, "redo")} (Ctrl+Shift+Z)`}
+            aria-label={t(locale, "redo")}
+          >
+            ↪
           </button>
         </div>
 
