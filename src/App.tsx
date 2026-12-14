@@ -975,6 +975,10 @@ function App() {
         scheduleDefaultZoom();
       }
     });
+    // Show debug status AFTER mutation completes
+    if (ok) {
+      setStatus(`DEBUG: Mutation complete. Undo stack: ${undoStackRef.current.length} items`);
+    }
     return ok ? out : undefined;
   }
 
