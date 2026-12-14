@@ -948,13 +948,10 @@ function App() {
         // Any new mutation clears the redo stack.
         setRedoStack([]);
         redoStackRef.current = [];
-        // Show visible debug message
-        setStatus(`DEBUG: Snapshot created, undo stack: ${undoStackRef.current.length} items`);
       } else {
-        setStatus("DEBUG: Snapshot FAILED");
+        // Snapshot failed - log this
+        console.error("DEBUG: snapshotForUndo returned null");
       }
-    } else {
-      setStatus(`DEBUG: Skipping snapshot (skipUndo=${opts?.skipUndo}, path=${path ? "set" : "empty"})`);
     }
     const out = opts?.outPath ?? workOut(label);
     const ok = await withWork(label, async () => {
@@ -977,7 +974,8 @@ function App() {
     });
     // Show debug status AFTER mutation completes
     if (ok) {
-      setStatus(`DEBUG: Mutation complete. Undo stack: ${undoStackRef.current.length} items`);
+      const stackSize = undoStackRef.current.length;
+      setStatus(`DEBUG: Mutation complete. Undo stack: ${stackSize} items. Path: ${path}`);
     }
     return ok ? out : undefined;
   }
