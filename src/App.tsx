@@ -123,6 +123,69 @@ type TextHit = {
   annotXref?: number | null;
 };
 
+/** Sticky-note (Text) annotation as returned by pdf_list_notes. */
+type NoteInfo = {
+  xref: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  contents: string;
+};
+
+/** Freehand ink annotation as returned by pdf_list_inks. */
+type InkInfo = {
+  xref: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  /** Stroke polylines in PDF points. */
+  strokes: [number, number][][];
+};
+
+/** Shortest distance from point P to segment AB (2D, PDF points). */
+function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  const cx = ax + t * dx;
+  const cy = ay + t * dy;
+  return Math.hypot(px - cx, py - cy);
+}
+
+/** True when (px,py) lies within `pad` points of any stroke polyline. */
+function hitsInkStrokes(
+  px: number,
+  py: number,
+  strokes: [number, number][][],
+  pad: number,
+): boolean {
+  for (const stroke of strokes) {
+    if (stroke.length === 1) {
+      if (Math.hypot(px - stroke[0][0], py - stroke[0][1]) <= pad) return true;
+      continue;
+    }
+    for (let i = 0; i < stroke.length - 1; i++) {
+      if (
+        distToSegment(
+          px,
+          py,
+          stroke[i][0],
+          stroke[i][1],
+          stroke[i + 1][0],
+          stroke[i + 1][1],
+        ) <= pad
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function rectsOverlap(
   a: { x0: number; y0: number; x1: number; y1: number },
   b: { x0: number; y0: number; x1: number; y1: number },
@@ -350,10 +413,52 @@ function App() {
   const pathRef = useRef(path);
   const finishScanSessionRef = useRef<() => Promise<void>>(async () => {});
   pathRef.current = path;
+  /** Sticky notes on the current page, cached for synchronous drag hit-tests. */
+  const notesRef = useRef<NoteInfo[]>([]);
+  /** Freehand ink annotations on the current page, cached for click hit-tests. */
+  const inksRef = useRef<InkInfo[]>([]);
+  /** Ink annotation selected for deletion (idle-mode click on a stroke). */
+  const [selectedInk, setSelectedInk] = useState<InkInfo | null>(null);
   const [drawMode, setDrawMode] = useState(false);
   const [placeMode, setPlaceMode] = useState<
-    "none" | "text" | "image" | "signature"
+    "none" | "text" | "image" | "signature" | "note"
   >("none");
+  const [noteDrag, setNoteDrag] = useState<{ x: number; y: number } | null>(null);
+  /** Drag-to-move an existing sticky note (idle-mode press on a note icon). */
+  const [noteMoveDrag, setNoteMoveDrag] = useState<{
+    xref: number;
+    /** Note's original top-left + size in PDF points. */
+    ox: number;
+    oy: number;
+    w: number;
+    h: number;
+    /** Press point and current pointer, in PDF points. */
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    moved: boolean;
+    /** True when the pressed note's peek popup was already open (click toggles it closed). */
+    peekWasOpen: boolean;
+  } | null>(null);
+  /** Read-only "peek" popup showing a note's contents (single click, no edit). */
+  const [notePeek, setNotePeek] = useState<{
+    xref: number;
+    rect: { x0: number; y0: number; x1: number; y1: number };
+    contents: string;
+  } | null>(null);
+  const notePeekRef = useRef<HTMLDivElement | null>(null);
+  /** Which kind of annotation the open overlay box edits. */
+  const [textBoxKind, setTextBoxKind] = useState<"text" | "note">("text");
+  /** xref of the existing sticky note being edited (null = create new). */
+  const [noteXref, setNoteXref] = useState<number | null>(null);
+  /** Rect of the existing note being edited (kept when updating). */
+  const [noteRect, setNoteRect] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
   const [insertText, setInsertText] = useState("");
   const [insertFontSize, setInsertFontSize] = useState(14);
   const [insertImagePath, setInsertImagePath] = useState("");
@@ -401,6 +506,8 @@ function App() {
   } | null>(null);
   const [selectedWords, setSelectedWords] = useState<TextHit[]>([]);
   const [stroke, setStroke] = useState<[number, number][]>([]);
+  /** Completed freehand strokes waiting to be saved (one entry per stroke). */
+  const [strokes, setStrokes] = useState<[number, number][][]>([]);
   const [drawing, setDrawing] = useState(false);
   const boxInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [status, setStatus] = useState("");
@@ -465,6 +572,34 @@ function App() {
     return () => unlisten?.();
   }, []);
 
+  // Escape closes the note peek popup; so does entering any place/draw mode
+  // or opening the note editor (double-click). Clicking anywhere outside the
+  // popup (toolbar, panes) closes it too — clicks inside the popup stop
+  // propagation before reaching this listener, so text selection still works.
+  useEffect(() => {
+    if (!notePeek) return;
+    if (placeMode !== "none" || drawMode || textBox) {
+      setNotePeek(null);
+      return;
+    }
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setNotePeek(null);
+    };
+    // React's stopPropagation on the popup stops synthetic handlers (frame
+    // drag), but the NATIVE event still bubbles to document — so check
+    // containment here; clicks inside the popup must not close it.
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (notePeekRef.current?.contains(ev.target as Node)) return;
+      setNotePeek(null);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onDocPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onDocPointerDown);
+    };
+  }, [notePeek, placeMode, drawMode, textBox]);
+
   useEffect(() => {
     if (!scanDialogOpen && !scanContinueOpen && !signModalOpen) return;
     const onKey = (ev: KeyboardEvent) => {
@@ -517,6 +652,27 @@ function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [textBox]);
+
+  // Delete/Backspace removes the selected freehand ink; Esc deselects it.
+  useEffect(() => {
+    if (!selectedInk) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setSelectedInk(null);
+        return;
+      }
+      if (ev.key !== "Delete" && ev.key !== "Backspace") return;
+      if (textBox) return;
+      const el = ev.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) {
+        return;
+      }
+      ev.preventDefault();
+      deleteSelectedInk().catch((err) => setStatus(String(err)));
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selectedInk, textBox]);
 
   useEffect(() => {
     applyResolvedTheme(resolveTheme(themePref));
@@ -670,6 +826,24 @@ function App() {
     setSelectDrag(null);
     setFindHits([]);
     setStroke([]);
+    setStrokes([]);
+    // Cache sticky notes for synchronous drag hit-testing (fast: doc is cached).
+    invoke<NoteInfo[]>("pdf_list_notes", { req: { path: docPath, page: safe } })
+      .then((ns) => {
+        notesRef.current = ns;
+      })
+      .catch(() => {
+        notesRef.current = [];
+      });
+    // Cache ink annotations for click-to-select hit-testing.
+    invoke<InkInfo[]>("pdf_list_inks", { req: { path: docPath, page: safe } })
+      .then((is) => {
+        inksRef.current = is;
+      })
+      .catch(() => {
+        inksRef.current = [];
+      });
+    setSelectedInk(null);
   }, []);
 
   async function confirmDiscard(): Promise<boolean> {
@@ -1040,20 +1214,41 @@ function App() {
     });
   }
 
-  async function doNote() {
+  function doNote() {
     if (!path) return;
-    await applyMutation("note", async (out) => {
-      await invoke("pdf_annotate_note", {
-        req: {
-          path,
-          page,
-          x: 72,
-          y: 72,
-          contents: "Scriptura note",
-          outPath: out,
-        },
-      });
-    });
+    setDrawMode(false);
+    setPlaceMode((m) => (m === "note" ? "none" : "note"));
+    setNoteDrag(null);
+    setStatus(t(locale, "notePlaceHint"));
+  }
+
+  /** Open the inline overlay editor for a sticky note (create or edit). */
+  function beginNoteBoxEdit(
+    x: number,
+    y: number,
+    existing:
+      | {
+          xref: number;
+          rect: { x0: number; y0: number; x1: number; y1: number };
+          contents: string;
+        }
+      | null,
+  ) {
+    setDrawMode(false);
+    setPlaceMode("none");
+    setTextDrag(null);
+    setEditTarget(null);
+    setNoteDrag(null);
+    const w = existing ? Math.max(existing.rect.x1 - existing.rect.x0, 160) : 220;
+    const h = existing ? Math.max(existing.rect.y1 - existing.rect.y0, 48) : 64;
+    setTextBox({ x, y, w, h });
+    setTextBoxKind("note");
+    setNoteXref(existing ? existing.xref : null);
+    setNoteRect(existing ? existing.rect : null);
+    setBoxText(existing ? existing.contents : "");
+    setBoxTextHistory([existing ? existing.contents : ""]);
+    setBoxTextHistoryIndex(0);
+    setStatus(t(locale, existing ? "noteEditHint" : "noteCreateHint"));
   }
 
   function clientToPdf(clientX: number, clientY: number): [number, number] | null {
@@ -1157,6 +1352,9 @@ function App() {
     setTextDrag(null);
     setTextBox(null);
     setEditTarget(null);
+    setTextBoxKind("text");
+    setNoteXref(null);
+    setNoteRect(null);
     setBoxText("");
     setBoxTextHistory([""]);
     setBoxTextHistoryIndex(0);
@@ -1280,6 +1478,45 @@ function App() {
 
   async function commitTextBox() {
     if (!path || !textBox) return;
+    if (textBoxKind === "note") {
+      const content = boxText.trim();
+      // Editing an existing note: empty text deletes it.
+      if (noteXref != null && noteRect) {
+        if (!content) {
+          await applyMutation("note", async (out) => {
+            await invoke("pdf_delete_note", {
+              req: { path, page, xref: noteXref, outPath: out },
+            });
+          });
+          clearTextBoxUi();
+          setPlaceMode("none");
+          return;
+        }
+        await applyMutation("note", async (out) => {
+          await invoke("pdf_update_note", {
+            req: { path, page, xref: noteXref, contents: content, outPath: out },
+          });
+        });
+        clearTextBoxUi();
+        setPlaceMode("none");
+        return;
+      }
+      // Creating: text is required.
+      if (!content) {
+        setStatus(t(locale, "noteTextRequired"));
+        boxInputRef.current?.focus();
+        return;
+      }
+      const { x, y } = textBox;
+      await applyMutation("note", async (out) => {
+        await invoke("pdf_annotate_note", {
+          req: { path, page, x, y, contents: content, outPath: out },
+        });
+      });
+      clearTextBoxUi();
+      setPlaceMode("none");
+      return;
+    }
     if (editTarget) {
       // Empty content while editing = delete the run(s) / FreeText.
       if (!boxText.trim()) {
@@ -1337,7 +1574,22 @@ function App() {
   }
 
   async function deleteTextBox() {
-    if (!path || !editTarget) return;
+    if (!path) return;
+    if (textBoxKind === "note") {
+      if (noteXref == null) {
+        clearTextBoxUi();
+        return;
+      }
+      await applyMutation("note", async (out) => {
+        await invoke("pdf_delete_note", {
+          req: { path, page, xref: noteXref, outPath: out },
+        });
+      });
+      clearTextBoxUi();
+      setPlaceMode("none");
+      return;
+    }
+    if (!editTarget) return;
     const primary = editTarget.rects[0];
     const extra = editTarget.rects.slice(1);
     await applyMutation("delete-text", async (out) => {
@@ -1360,6 +1612,40 @@ function App() {
       setSelectedWords([]);
       setPlaceMode("none");
     });
+  }
+
+  /** Delete the selected freehand ink annotation (goes through undo history). */
+  async function deleteSelectedInk() {
+    const ink = selectedInk;
+    if (!ink || !path) return;
+    setSelectedInk(null);
+    await applyMutation("ink-delete", async (out) => {
+      await invoke("pdf_delete_ink", {
+        req: { path, page, xref: ink.xref, outPath: out },
+      });
+    });
+    setStatus(t(locale, "inkDeleted"));
+  }
+
+  /** Move a sticky note to a new top-left position (goes through undo history). */
+  async function moveNoteTo(xref: number, x: number, y: number) {
+    const out = await applyMutation("move-note", async (out) => {
+      await invoke("pdf_move_note", {
+        req: { path, page, xref, x, y, outPath: out },
+      });
+    });
+    // Resync the notes cache against the NEW file (applyMutation's refresh
+    // fires asynchronously; await a fresh list so the next drag hit-test is exact).
+    if (out) {
+      try {
+        const ns = await invoke<NoteInfo[]>("pdf_list_notes", {
+          req: { path: out, page },
+        });
+        notesRef.current = ns;
+      } catch {
+        // Next refresh will resync.
+      }
+    }
   }
 
   function wordsInRect(rect: {
@@ -1446,6 +1732,7 @@ function App() {
 
   async function onPageDoubleClick(e: React.MouseEvent) {
     if (!path || busy || textDrag || sigDrag) return;
+    if (textBox) return;
     if (
       placeMode === "text" ||
       placeMode === "image" ||
@@ -1469,6 +1756,30 @@ function App() {
         beginSelectionEdit(selectedWords);
         return;
       }
+    }
+    // Sticky notes first: double-click a note icon to edit its text.
+    try {
+      const notes = await invoke<NoteInfo[]>("pdf_list_notes", {
+        req: { path, page },
+      });
+      const hitNote = notes.find(
+        (n) =>
+          pt[0] >= n.x0 - 6 &&
+          pt[0] <= n.x1 + 6 &&
+          pt[1] >= n.y0 - 6 &&
+          pt[1] <= n.y1 + 6,
+      );
+      if (hitNote) {
+        beginNoteBoxEdit(hitNote.x0, hitNote.y0, {
+          xref: hitNote.xref,
+          rect: { x0: hitNote.x0, y0: hitNote.y0, x1: hitNote.x1, y1: hitNote.y1 },
+          contents: hitNote.contents,
+        });
+        return;
+      }
+    } catch (err) {
+      // Surface the real error instead of silently falling through.
+      setStatus(`Note lookup failed: ${err}`);
     }
     try {
       // Scoped: only the hit-tested FreeText box or content run.
@@ -1524,6 +1835,13 @@ function App() {
       setTextDrag({ x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] });
       return;
     }
+    if (placeMode === "note") {
+      e.preventDefault();
+      const pt = clientToPdf(e.clientX, e.clientY);
+      if (!pt) return;
+      setNoteDrag({ x: pt[0], y: pt[1] });
+      return;
+    }
     if (placeMode === "signature") {
       e.preventDefault();
       const pt = clientToPdf(e.clientX, e.clientY);
@@ -1545,15 +1863,70 @@ function App() {
       setStroke([pt]);
       return;
     }
-    // Idle: drag to select PDF text.
+    // Idle: if the press lands on a sticky note, drag-move it; else marquee-select text.
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
+    const noteHit = notesRef.current.find(
+      (n) =>
+        pt[0] >= n.x0 - 6 &&
+        pt[0] <= n.x1 + 6 &&
+        pt[1] >= n.y0 - 6 &&
+        pt[1] <= n.y1 + 6,
+    );
+    if (noteHit) {
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      setSelectDrag(null);
+      setSelectedWords([]);
+      // Clicking an already-peeked note again closes its popup (toggle).
+      const peekWasOpen = notePeek?.xref === noteHit.xref;
+      setNotePeek(null);
+      setNoteMoveDrag({
+        xref: noteHit.xref,
+        ox: noteHit.x0,
+        oy: noteHit.y0,
+        w: noteHit.x1 - noteHit.x0,
+        h: noteHit.y1 - noteHit.y0,
+        startX: pt[0],
+        startY: pt[1],
+        x: pt[0],
+        y: pt[1],
+        moved: false,
+        peekWasOpen,
+      });
+      return;
+    }
+    // Clicking anywhere else closes an open peek popup.
+    setNotePeek(null);
+    // Idle click on a freehand ink stroke selects it for deletion
+    // (Delete key or the × button removes it). Stroke-precise hit-test.
+    const inkHit = inksRef.current.find((ink) =>
+      hitsInkStrokes(pt[0], pt[1], ink.strokes, 5),
+    );
+    if (inkHit) {
+      setSelectedInk(inkHit);
+      setStatus(t(locale, "inkSelectedHint"));
+      return;
+    }
+    setSelectedInk(null);
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     setSelectDrag({ x0: pt[0], y0: pt[1], x1: pt[0], y1: pt[1] });
     setSelectedWords([]);
   }
 
   function onPointerMove(e: React.PointerEvent) {
+    if (noteMoveDrag) {
+      const pt = clientToPdf(e.clientX, e.clientY);
+      if (!pt) return;
+      setNoteMoveDrag((d) => {
+        if (!d) return d;
+        const moved =
+          d.moved ||
+          Math.abs(pt[0] - d.startX) > 3 ||
+          Math.abs(pt[1] - d.startY) > 3;
+        return { ...d, x: pt[0], y: pt[1], moved };
+      });
+      return;
+    }
     if (textDrag) {
       const pt = clientToPdf(e.clientX, e.clientY);
       if (!pt) return;
@@ -1581,6 +1954,31 @@ function App() {
   }
 
   function onPointerUp() {
+    if (noteMoveDrag) {
+      const d = noteMoveDrag;
+      setNoteMoveDrag(null);
+      if (!d.moved) {
+        // Plain click: peek at the note's contents (toggle). Double-click still edits.
+        if (!d.peekWasOpen) {
+          const note = notesRef.current.find((n) => n.xref === d.xref);
+          if (note) {
+            setNotePeek({
+              xref: note.xref,
+              rect: { x0: note.x0, y0: note.y0, x1: note.x1, y1: note.y1 },
+              contents: note.contents,
+            });
+            setStatus(t(locale, "notePeekHint"));
+          }
+        }
+        return;
+      }
+      const dx = d.x - d.startX;
+      const dy = d.y - d.startY;
+      moveNoteTo(d.xref, d.ox + dx, d.oy + dy).catch((err) =>
+        setStatus(String(err)),
+      );
+      return;
+    }
     if (textDrag) {
       let box = normalizePdfRect(
         textDrag.x0,
@@ -1598,6 +1996,12 @@ function App() {
         };
       }
       beginTextBoxEdit(box);
+      return;
+    }
+    if (noteDrag) {
+      // Click placed the note anchor — open the inline editor there.
+      const { x, y } = noteDrag;
+      beginNoteBoxEdit(x, y, null);
       return;
     }
     if (sigDrag) {
@@ -1637,6 +2041,11 @@ function App() {
         );
       }
       return;
+    }
+    if (drawMode && drawing) {
+      // Finalize the in-progress stroke; earlier strokes live in `strokes`.
+      if (stroke.length >= 2) setStrokes((prev) => [...prev, stroke]);
+      setStroke([]);
     }
     setDrawing(false);
   }
@@ -1769,14 +2178,20 @@ function App() {
   }, [render]);
 
   async function commitFreehand() {
-    if (!path || stroke.length < 2) return;
+    if (!path) return;
+    // Save every completed stroke (plus the in-progress one) as a single ink
+    // annotation — the backend takes a list of strokes.
+    const pending = stroke.length >= 2 ? [...strokes, stroke] : strokes;
+    if (pending.length === 0) return;
     await applyMutation("ink", async (out) => {
       await invoke("pdf_annotate_ink", {
-        req: { path, page, strokes: [stroke], outPath: out },
+        req: { path, page, strokes: pending, outPath: out },
       });
+      setStrokes([]);
       setStroke([]);
       setDrawMode(false);
     });
+    setStatus(t(locale, "freehandSaved"));
   }
 
   async function doRotate() {
@@ -2098,15 +2513,45 @@ function App() {
     setSettingsOpen(false);
   }
 
-  const strokePath = stroke.length
-    ? stroke
+  // All pending strokes (completed + in-progress) as one multi-subpath SVG path.
+  const pendingStrokes = stroke.length ? [...strokes, stroke] : strokes;
+  const strokePath = pendingStrokes
+    .map((s) =>
+      s
         .map(([x, y], i) => {
           const px = x / PDF_SCALE;
           const py = y / PDF_SCALE;
           return `${i === 0 ? "M" : "L"}${px},${py}`;
         })
+        .join(" "),
+    )
+    .join(" ");
+
+  /** Highlight overlay for the selected ink (same coords as the ink-preview). */
+  const selectedInkPath = selectedInk
+    ? selectedInk.strokes
+        .map((s) =>
+          s
+            .map(([x, y], i) => {
+              const px = x / PDF_SCALE;
+              const py = y / PDF_SCALE;
+              return `${i === 0 ? "M" : "L"}${px},${py}`;
+            })
+            .join(" "),
+        )
         .join(" ")
     : "";
+  /** × -button placement: top-right corner of the selected ink's bounding box. */
+  const selectedInkDeleteCss = (() => {
+    if (!selectedInk) return { left: 0, top: 0 };
+    const r = pdfRectToCss({
+      x: selectedInk.x0,
+      y: selectedInk.y0,
+      w: selectedInk.x1 - selectedInk.x0,
+      h: selectedInk.y1 - selectedInk.y0,
+    });
+    return { left: r.left + r.width - 10, top: Math.max(0, r.top - 10) };
+  })();
 
   const liveTextRect = textDrag
     ? normalizePdfRect(textDrag.x0, textDrag.y0, textDrag.x1, textDrag.y1)
@@ -2131,6 +2576,27 @@ function App() {
           })
         : liveTextRect;
   const textBoxCss = overlayBox ? pdfRectToCss(overlayBox) : null;
+  /** Popup placement: right of the note icon, or below it near the right edge. */
+  const notePeekCss = (() => {
+    if (!notePeek) return { left: 0, top: 0, maxWidth: 260 };
+    const r = pdfRectToCss({
+      x: notePeek.rect.x0,
+      y: notePeek.rect.y0,
+      w: notePeek.rect.x1 - notePeek.rect.x0,
+      h: notePeek.rect.y1 - notePeek.rect.y0,
+    });
+    const frameW = frameRef.current?.getBoundingClientRect().width ?? 600;
+    const gap = 8;
+    const rightSpace = frameW - r.left - r.width - gap * 2;
+    if (rightSpace >= 140) {
+      return { left: r.left + r.width + gap, top: r.top, maxWidth: Math.min(280, rightSpace) };
+    }
+    return {
+      left: Math.max(4, r.left),
+      top: r.top + r.height + gap,
+      maxWidth: Math.min(280, frameW - 24),
+    };
+  })();
   const overlayFontCss = (() => {
     if (!render || !frameRef.current) return insertFontSize;
     const frame = frameRef.current.getBoundingClientRect();
@@ -2567,6 +3033,7 @@ function App() {
                 if (e.target.checked) {
                   setPlaceMode("none");
                   setSigDrag(null);
+                  setStatus(t(locale, "freehandHint"));
                 }
               }}
               disabled={!path}
@@ -2576,7 +3043,7 @@ function App() {
           <button
             type="button"
             className="btn-secondary"
-            disabled={busy || stroke.length < 2}
+            disabled={busy || (strokes.length === 0 && stroke.length < 2)}
             onClick={commitFreehand}
           >
             {t(locale, "freehandCommit")}
@@ -2584,8 +3051,12 @@ function App() {
           <button
             type="button"
             className="btn-secondary"
-            disabled={!stroke.length}
-            onClick={() => setStroke([])}
+            disabled={strokes.length === 0 && stroke.length === 0}
+            onClick={() => {
+              setStrokes([]);
+              setStroke([]);
+              setStatus(t(locale, "freehandCleared"));
+            }}
           >
             {t(locale, "freehandClear")}
           </button>
@@ -3048,7 +3519,9 @@ function App() {
             onPointerLeave={() => {
               // Don't auto-commit text/signature box drags when the pointer
               // leaves the page (easy to do while sizing). Ink strokes still end.
-              if (!textDrag && !sigDrag) onPointerUp();
+              // Note-move drags use pointer capture, so they commit on release
+              // even outside the page — don't fire early here.
+              if (!textDrag && !sigDrag && !noteMoveDrag) onPointerUp();
             }}
           >
             <img
@@ -3097,8 +3570,24 @@ function App() {
                   className="select-marquee"
                 />
               ) : null}
+              {noteMoveDrag && noteMoveDrag.moved ? (
+                <rect
+                  x={(noteMoveDrag.ox + noteMoveDrag.x - noteMoveDrag.startX) / PDF_SCALE}
+                  y={(noteMoveDrag.oy + noteMoveDrag.y - noteMoveDrag.startY) / PDF_SCALE}
+                  width={noteMoveDrag.w / PDF_SCALE}
+                  height={noteMoveDrag.h / PDF_SCALE}
+                  className="note-drag-preview"
+                />
+              ) : null}
               {strokePath ? (
                 <path d={strokePath} className="ink-preview" fill="none" />
+              ) : null}
+              {selectedInkPath ? (
+                <path
+                  d={selectedInkPath}
+                  className="ink-selected"
+                  fill="none"
+                />
               ) : null}
               {overlayBox && overlayBox.w > 0 && overlayBox.h > 0 ? (
                 <rect
@@ -3119,6 +3608,24 @@ function App() {
                 />
               ) : null}
             </svg>
+            {selectedInk ? (
+              <button
+                type="button"
+                className="ink-delete-btn"
+                style={{
+                  left: selectedInkDeleteCss.left,
+                  top: selectedInkDeleteCss.top,
+                }}
+                aria-label={t(locale, "inkDelete")}
+                title={t(locale, "inkDelete")}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() =>
+                  deleteSelectedInk().catch((err) => setStatus(String(err)))
+                }
+              >
+                ×
+              </button>
+            ) : null}
             {textBox && textBoxCss ? (
               <textarea
                 ref={boxInputRef}
@@ -3133,8 +3640,14 @@ function App() {
                   lineHeight: "1.25",
                 }}
                 value={boxText}
-                placeholder={t(locale, "insertTextContent")}
-                aria-label={t(locale, "insertTextContent")}
+                placeholder={t(
+                  locale,
+                  textBoxKind === "note" ? "noteTextPlaceholder" : "insertTextContent",
+                )}
+                aria-label={t(
+                  locale,
+                  textBoxKind === "note" ? "noteTextPlaceholder" : "insertTextContent",
+                )}
                 onChange={(e) => {
                   const val = e.target.value;
                   setBoxText(val);
@@ -3148,6 +3661,28 @@ function App() {
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
               />
+            ) : null}
+            {notePeek ? (
+              <div
+                ref={notePeekRef}
+                className="note-peek"
+                style={{
+                  left: notePeekCss.left,
+                  top: notePeekCss.top,
+                  maxWidth: notePeekCss.maxWidth,
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <div className="note-peek-text">{notePeek.contents}</div>
+                <button
+                  type="button"
+                  className="note-peek-close"
+                  aria-label={t(locale, "notePeekClose")}
+                  onClick={() => setNotePeek(null)}
+                >
+                  ×
+                </button>
+              </div>
             ) : null}
           </div>
         ) : (

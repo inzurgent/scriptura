@@ -111,6 +111,12 @@
   "freehandMode": "Freihand zeichnen",
   "freehandCommit": "Strich speichern",
   "freehandClear": "Strich löschen",
+  "freehandHint": "Zeichnen Sie einen oder mehrere Striche und klicken Sie dann auf Strich speichern.",
+  "freehandSaved": "Strich gespeichert.",
+  "freehandCleared": "Strich gelöscht.",
+  "inkSelectedHint": "Ink ausgewählt. Löschen-Taste drücken oder auf × klicken zum Entfernen.",
+  "inkDeleted": "Ink entfernt.",
+  "inkDelete": "Ink entfernen",
   "rotate": "90° drehen",
   "deletePage": "Seite löschen",
   "merge": "Zusammenführen mit…",
@@ -148,5 +154,12 @@
   "signPlaceHint": "Auf der Seite ziehen, um den Unterschriftenrahmen zu bemessen.",
   "signPlaceCancel": "Platzieren der Unterschrift abgebrochen.",
   "signEmptyPad": "Bitte zuerst auf dem Pad zeichnen, bevor Sie speichern.",
-  "signOpen": "Unterschreiben…"
+  "signOpen": "Unterschreiben…",
+  "notePlaceHint": "Klicken Sie auf die Seite, um eine Notiz zu platzieren.",
+  "noteTextPlaceholder": "Notiztext…",
+  "noteCreateHint": "Notiztext eingeben und dann auf Anwenden klicken.",
+  "noteEditHint": "Notiztext bearbeiten und dann auf Anwenden klicken. Leerer Text löscht die Notiz.",
+  "noteTextRequired": "Der Notiztext darf nicht leer sein.",
+  "notePeekHint": "Erneut auf die Notiz klicken, anderswo klicken oder Esc drücken, um zu schließen.",
+  "notePeekClose": "Notizvorschau schließen"
 }

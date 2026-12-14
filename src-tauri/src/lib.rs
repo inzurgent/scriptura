@@ -6,10 +6,11 @@ pub mod signatures;
 use ocr::{OcrRequest, TessdataStatus};
 use tauri::Emitter;
 use pdf::{
-    AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest,
-    InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, LoadPageRequest, LoadPageResult,
-    PageOpsRequest, PageRender, RenderPagesBatchRequest, RenderPagesBatchResult,
-    ReplaceTextAtRequest, SearchHit, TextHit,
+    AnnotHighlightRequest, AnnotInkRequest, AnnotNoteRequest, EditTextRequest, InkInfo,
+    InsertBlankPageRequest, InsertImageRequest, InsertTextRequest, ListNotesRequest,
+    LoadPageRequest, LoadPageResult, MoveNoteRequest, NoteInfo, NoteMutationRequest, PageOpsRequest, PageRender,
+    RenderPagesBatchRequest, RenderPagesBatchResult, ReplaceTextAtRequest, SearchHit, TextHit,
+    UpdateNoteRequest,
 };
 use scan::{ScanBackendInfo, ScanDevice, ScanJob};
 use serde::Serialize;
@@ -258,6 +259,44 @@ fn pdf_page_ops(req: PageOpsRequest) -> Result<u32, String> {
 }
 
 #[tauri::command]
+fn pdf_list_notes(req: ListNotesRequest) -> Result<Vec<NoteInfo>, String> {
+    pdf::list_notes(&req).map_err(err_str)
+}
+
+#[tauri::command]
+fn pdf_list_inks(req: ListNotesRequest) -> Result<Vec<InkInfo>, String> {
+    pdf::list_inks(&req).map_err(err_str)
+}
+
+#[tauri::command]
+fn pdf_update_note(req: UpdateNoteRequest) -> Result<(), String> {
+    let r = pdf::update_note(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
+}
+
+#[tauri::command]
+fn pdf_delete_note(req: NoteMutationRequest) -> Result<(), String> {
+    let r = pdf::delete_note(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
+}
+
+#[tauri::command]
+fn pdf_delete_ink(req: NoteMutationRequest) -> Result<(), String> {
+    let r = pdf::delete_ink(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
+}
+
+#[tauri::command]
+fn pdf_move_note(req: MoveNoteRequest) -> Result<(), String> {
+    let r = pdf::move_note(&req).map_err(err_str);
+    pdf::evict_doc();
+    r
+}
+
+#[tauri::command]
 fn pdf_annotate_highlight(req: AnnotHighlightRequest) -> Result<(), String> {
     let r = pdf::annotate_highlight(&req).map_err(err_str);
     pdf::evict_doc();
@@ -471,6 +510,12 @@ pub fn run() {
             pdf_page_ops,
             pdf_annotate_highlight,
             pdf_annotate_note,
+            pdf_list_notes,
+            pdf_list_inks,
+            pdf_update_note,
+            pdf_delete_note,
+            pdf_delete_ink,
+            pdf_move_note,
             pdf_annotate_ink,
             pdf_insert_text,
             pdf_insert_image,

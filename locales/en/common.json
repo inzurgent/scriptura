@@ -111,6 +111,12 @@
   "freehandMode": "Draw freehand",
   "freehandCommit": "Save stroke",
   "freehandClear": "Clear stroke",
+  "freehandHint": "Draw one or more strokes, then press Save stroke.",
+  "freehandSaved": "Stroke saved.",
+  "freehandCleared": "Stroke cleared.",
+  "inkSelectedHint": "Ink selected. Press Delete or click × to remove it.",
+  "inkDeleted": "Ink removed.",
+  "inkDelete": "Remove ink",
   "rotate": "Rotate 90°",
   "deletePage": "Delete page",
   "merge": "Merge with…",
@@ -148,5 +154,12 @@
   "signPlaceHint": "Drag on the page to size the signature box.",
   "signPlaceCancel": "Signature placement cancelled.",
   "signEmptyPad": "Draw something on the pad before saving.",
-  "signOpen": "Sign…"
+  "signOpen": "Sign…",
+  "notePlaceHint": "Click on the page to place a sticky note.",
+  "noteTextPlaceholder": "Note text…",
+  "noteCreateHint": "Type the note text, then press Apply.",
+  "noteEditHint": "Edit the note text, then press Apply. Empty text deletes the note.",
+  "noteTextRequired": "Note text must not be empty.",
+  "notePeekHint": "Click the note again, click elsewhere, or press Esc to close.",
+  "notePeekClose": "Close note preview"
 }

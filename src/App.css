@@ -443,6 +443,67 @@ button.btn-icon {
   vector-effect: non-scaling-stroke;
 }
 
+.note-drag-preview {
+  fill: rgba(250, 204, 21, 0.18);
+  stroke: rgba(202, 138, 4, 0.9);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+}
+
+html[data-theme="dark"] .note-drag-preview {
+  fill: rgba(250, 204, 21, 0.14);
+  stroke: rgba(250, 204, 21, 0.85);
+}
+
+/* Read-only peek popup for a sticky note's contents (single click). */
+.note-peek {
+  position: absolute;
+  z-index: 30;
+  padding: 10px 30px 10px 12px;
+  background: #fef9c3;
+  border: 1px solid #d4b106;
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  color: #1f2937;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: default;
+  user-select: text;
+}
+
+html[data-theme="dark"] .note-peek {
+  background: #42401f;
+  border-color: #a16207;
+  color: #fef9c3;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+
+.note-peek-text {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.note-peek-close {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+.note-peek-close:hover {
+  opacity: 1;
+}
+
 .ink-preview {
   stroke: #6ea0e8;
   stroke-width: 3;
@@ -452,6 +513,38 @@ button.btn-icon {
 
 html[data-theme="light"] .ink-preview {
   stroke: #1c4f9c;
+}
+
+/* Selected freehand ink: red halo under the baked-in stroke + × delete button. */
+.ink-selected {
+  stroke: rgba(239, 68, 68, 0.55);
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.ink-delete-btn {
+  position: absolute;
+  z-index: 31;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #b91c1c;
+  border-radius: 50%;
+  background: #ef4444;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.ink-delete-btn:hover {
+  background: #dc2626;
 }
 
 .text-box-frame {

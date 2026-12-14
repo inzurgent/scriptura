@@ -98,6 +98,69 @@ pub struct AnnotNoteRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ListNotesRequest {
+    pub path: String,
+    pub page: u32,
+}
+
+/// One sticky-note (Text) annotation on a page, in display coords.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteInfo {
+    pub xref: i32,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub contents: String,
+}
+
+/// One freehand ink annotation on a page, in display coords.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InkInfo {
+    pub xref: i32,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    /// Stroke polylines in PDF points, flat: [[x,y], …] per stroke.
+    pub strokes: Vec<Vec<[f32; 2]>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateNoteRequest {
+    pub path: String,
+    pub page: u32,
+    pub xref: i32,
+    pub contents: String,
+    pub out_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteMutationRequest {
+    pub path: String,
+    pub page: u32,
+    pub xref: i32,
+    pub out_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveNoteRequest {
+    pub path: String,
+    pub page: u32,
+    pub xref: i32,
+    /// New top-left position in PDF points.
+    pub x: f32,
+    pub y: f32,
+    pub out_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AnnotInkRequest {
     pub path: String,
     pub page: u32,
@@ -204,8 +267,8 @@ mod engine {
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
     use mupdf::color::AnnotationColor;
     use mupdf::pdf::{
-        InsertImageOptions, InsertPdfOptions, PageImageSource, PdfAnnotationType, PdfDocument,
-        PdfPage,
+        InsertImageOptions, InsertPdfOptions, PageImageSource, PdfAnnotation, PdfAnnotationType,
+        PdfDocument, PdfPage,
     };
     use mupdf::shape::{Shape, TextOptions};
     use mupdf::text_page::TextBlockContent;
@@ -910,6 +973,124 @@ mod engine {
         doc.save(&req.out_path).map_err(map_err)
     }
 
+    /// List sticky-note (Text) annotations on a page with contents + rect.
+    pub fn list_notes(req: &ListNotesRequest) -> Result<Vec<NoteInfo>, PdfError> {
+        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let mut out = Vec::new();
+        for annot in page.annotations() {
+            if annot.r#type().map_err(map_err)? != PdfAnnotationType::Text {
+                continue;
+            }
+            let rect = annot.rect().map_err(map_err)?;
+            out.push(NoteInfo {
+                xref: annot.xref().map_err(map_err)?,
+                x0: rect.x0,
+                y0: rect.y0,
+                x1: rect.x1,
+                y1: rect.y1,
+                contents: annot.contents().map_err(map_err)?.unwrap_or("").to_string(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// List freehand ink annotations on a page with rect + stroke points.
+    pub fn list_inks(req: &ListNotesRequest) -> Result<Vec<InkInfo>, PdfError> {
+        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let mut out = Vec::new();
+        for annot in page.annotations() {
+            if annot.r#type().map_err(map_err)? != PdfAnnotationType::Ink {
+                continue;
+            }
+            let rect = annot.rect().map_err(map_err)?;
+            let strokes = annot
+                .ink_list()
+                .map_err(map_err)?
+                .into_iter()
+                .map(|s| s.into_iter().map(|p| [p.x, p.y]).collect())
+                .collect();
+            out.push(InkInfo {
+                xref: annot.xref().map_err(map_err)?,
+                x0: rect.x0,
+                y0: rect.y0,
+                x1: rect.x1,
+                y1: rect.y1,
+                strokes,
+            });
+        }
+        Ok(out)
+    }
+
+    fn find_note(page: &PdfPage, xref: i32) -> Result<PdfAnnotation, PdfError> {
+        for annot in page.annotations() {
+            if annot.xref().map_err(map_err)? == xref {
+                return Ok(annot);
+            }
+        }
+        Err(PdfError::Message(format!("note xref {xref} not found")))
+    }
+
+    /// Replace the contents of an existing sticky note (by xref).
+    pub fn update_note(req: &UpdateNoteRequest) -> Result<(), PdfError> {
+        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let mut annot = find_note(&page, req.xref)?;
+        annot.set_contents(&req.contents).map_err(map_err)?;
+        annot.update().map_err(map_err)?;
+        ensure_parent(&req.out_path)?;
+        doc.save(&req.out_path).map_err(map_err)
+    }
+
+    /// Delete a sticky note (by xref).
+    pub fn delete_note(req: &NoteMutationRequest) -> Result<(), PdfError> {
+        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let mut page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let annot = find_note(&page, req.xref)?;
+        page.delete_annotation(annot).map_err(map_err)?;
+        ensure_parent(&req.out_path)?;
+        doc.save(&req.out_path).map_err(map_err)
+    }
+
+    /// Delete a freehand ink annotation (by xref).
+    pub fn delete_ink(req: &NoteMutationRequest) -> Result<(), PdfError> {
+        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let mut page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let mut found: Option<PdfAnnotation> = None;
+        for annot in page.annotations() {
+            if annot.r#type().map_err(map_err)? == PdfAnnotationType::Ink
+                && annot.xref().map_err(map_err)? == req.xref
+            {
+                found = Some(annot);
+                break;
+            }
+        }
+        let annot = found.ok_or_else(|| {
+            PdfError::Message(format!("ink xref {} not found", req.xref))
+        })?;
+        page.delete_annotation(annot).map_err(map_err)?;
+        ensure_parent(&req.out_path)?;
+        doc.save(&req.out_path).map_err(map_err)
+    }
+
+    /// Move a sticky note to a new position (by xref).
+    pub fn move_note(req: &MoveNoteRequest) -> Result<(), PdfError> {
+        let doc = PdfDocument::open(&req.path).map_err(map_err)?;
+        let mut page = doc.load_pdf_page(req.page as i32).map_err(map_err)?;
+        let mut annot = find_note(&page, req.xref)?;
+        // Get current rect to preserve size
+        let old_rect = annot.rect().map_err(map_err)?;
+        let w = old_rect.x1 - old_rect.x0;
+        let h = old_rect.y1 - old_rect.y0;
+        // Create new rect at new position with same size
+        let new_rect = Rect::new(req.x, req.y, req.x + w, req.y + h);
+        annot.set_rect(new_rect).map_err(map_err)?;
+        annot.update().map_err(map_err)?;
+        ensure_parent(&req.out_path)?;
+        doc.save(&req.out_path).map_err(map_err)
+    }
+
     pub fn annotate_ink(req: &AnnotInkRequest) -> Result<(), PdfError> {
         if req.strokes.is_empty() {
             return Err(PdfError::Message("ink requires at least one stroke".into()));
@@ -1094,6 +1275,26 @@ mod stubs {
         Err(PdfError::EngineDisabled)
     }
     pub fn annotate_note(_: &AnnotNoteRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn list_inks(_: &ListNotesRequest) -> Result<Vec<InkInfo>, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+
+    pub fn list_notes(_: &ListNotesRequest) -> Result<Vec<NoteInfo>, PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn update_note(_: &UpdateNoteRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn delete_ink(_: &NoteMutationRequest) -> Result<(), PdfError> {
+        Err(PdfError::Message("ink delete unavailable".into()))
+    }
+
+    pub fn delete_note(_: &NoteMutationRequest) -> Result<(), PdfError> {
+        Err(PdfError::EngineDisabled)
+    }
+    pub fn move_note(_: &MoveNoteRequest) -> Result<(), PdfError> {
         Err(PdfError::EngineDisabled)
     }
     pub fn annotate_ink(_: &AnnotInkRequest) -> Result<(), PdfError> {
