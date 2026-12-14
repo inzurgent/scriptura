@@ -844,7 +844,12 @@ function App() {
       const snap = joinFsPath(workRoot, `undo-${Date.now()}-${workSeq++}.pdf`);
       console.log("[SNAPSHOT] Copying from:", path, "to:", snap);
       await invoke("fs_copy", { from: path, to: snap });
-      console.log("[SNAPSHOT] Success");
+      // Verify the snapshot was created and has content.
+      const stat = await invoke<{ size: number }>("fs_stat", { path: snap });
+      console.log("[SNAPSHOT] Success, size:", stat.size);
+      if (stat.size === 0) {
+        console.warn("[SNAPSHOT] Warning: snapshot is empty!");
+      }
       return snap;
     } catch (e) {
       console.error("[SNAPSHOT] Failed:", e);
