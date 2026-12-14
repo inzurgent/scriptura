@@ -506,9 +506,17 @@ function App() {
   } | null>(null);
   const [selectedWords, setSelectedWords] = useState<TextHit[]>([]);
   const [stroke, setStroke] = useState<[number, number][]>([]);
+  /** Latest in-progress stroke, mirrored for window-level draw listeners. */
+  const strokeRef = useRef<[number, number][]>([]);
+  /** Last point already appended this stroke — dedupes frame + window listeners. */
+  const lastDrawPointRef = useRef<[number, number] | null>(null);
   /** Completed freehand strokes waiting to be saved (one entry per stroke). */
   const [strokes, setStrokes] = useState<[number, number][][]>([]);
   const [drawing, setDrawing] = useState(false);
+  /** True while a freehand stroke is in progress (window listeners use this). */
+  const drawingRef = useRef(false);
+  const drawModeRef = useRef(false);
+  drawModeRef.current = drawMode;
   const boxInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -827,6 +835,9 @@ function App() {
     setFindHits([]);
     setStroke([]);
     setStrokes([]);
+    strokeRef.current = [];
+    lastDrawPointRef.current = null;
+    drawingRef.current = false;
     // Cache sticky notes for synchronous drag hit-testing (fast: doc is cached).
     invoke<NoteInfo[]>("pdf_list_notes", { req: { path: docPath, page: safe } })
       .then((ns) => {
@@ -1858,8 +1869,15 @@ function App() {
     if (drawMode) {
       const pt = clientToPdf(e.clientX, e.clientY);
       if (!pt) return;
-      (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+      // Capture on the FRAME (currentTarget), not e.target: the target can be
+      // an overlay child React re-renders mid-stroke; if that node is replaced
+      // the implicit capture is lost and the stroke dies (seen on Windows
+      // WebView2). Window-level listeners below finish the stroke regardless.
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      drawingRef.current = true;
       setDrawing(true);
+      lastDrawPointRef.current = pt;
+      strokeRef.current = [pt];
       setStroke([pt]);
       return;
     }
@@ -1947,10 +1965,23 @@ function App() {
       setSelectedWords(wordsInRect(next));
       return;
     }
-    if (!drawMode || !drawing || placeMode !== "none") return;
+    if (!drawMode || !drawingRef.current || placeMode !== "none") return;
     const pt = clientToPdf(e.clientX, e.clientY);
     if (!pt) return;
-    setStroke((s) => [...s, pt]);
+    appendDrawPoint(pt);
+  }
+
+  /** Append a point to the in-progress stroke, skipping duplicates
+   *  (frame + window listeners can both fire for the same physical move). */
+  function appendDrawPoint(pt: [number, number]) {
+    const last = lastDrawPointRef.current;
+    if (last && last[0] === pt[0] && last[1] === pt[1]) return;
+    lastDrawPointRef.current = pt;
+    setStroke((s) => {
+      const next = [...s, pt];
+      strokeRef.current = next;
+      return next;
+    });
   }
 
   function onPointerUp() {
@@ -2042,13 +2073,50 @@ function App() {
       }
       return;
     }
-    if (drawMode && drawing) {
+    if (drawModeRef.current && drawingRef.current) {
       // Finalize the in-progress stroke; earlier strokes live in `strokes`.
-      if (stroke.length >= 2) setStrokes((prev) => [...prev, stroke]);
+      const s = strokeRef.current;
+      if (s.length >= 2) setStrokes((prev) => [...prev, s]);
+      strokeRef.current = [];
+      lastDrawPointRef.current = null;
       setStroke([]);
     }
+    drawingRef.current = false;
     setDrawing(false);
   }
+
+  // Window-level safety net for freehand drawing: if pointer capture is lost
+  // mid-stroke (Windows WebView2 re-renders can drop it), the frame's
+  // pointermove/pointerup never fire and the stroke dies. These listeners
+  // keep appending points and finalize the stroke on release anywhere.
+  useEffect(() => {
+    if (!drawing) return;
+    const onMove = (ev: PointerEvent) => {
+      if (!drawingRef.current) return;
+      const pt = clientToPdf(ev.clientX, ev.clientY);
+      if (!pt) return;
+      appendDrawPoint(pt);
+    };
+    const onUp = () => {
+      if (!drawingRef.current) return;
+      const s = strokeRef.current;
+      if (s.length >= 2) setStrokes((prev) => [...prev, s]);
+      strokeRef.current = [];
+      lastDrawPointRef.current = null;
+      setStroke([]);
+      drawingRef.current = false;
+      setDrawing(false);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawing]);
 
   async function pickInsertImage() {
     const selected = await open({
@@ -3521,6 +3589,9 @@ function App() {
               // leaves the page (easy to do while sizing). Ink strokes still end.
               // Note-move drags use pointer capture, so they commit on release
               // even outside the page — don't fire early here.
+              // Freehand strokes use pointer capture + window listeners, so
+              // leaving the frame must NOT cut the stroke short.
+              if (drawingRef.current) return;
               if (!textDrag && !sigDrag && !noteMoveDrag) onPointerUp();
             }}
           >
