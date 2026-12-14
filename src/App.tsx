@@ -843,11 +843,6 @@ function App() {
       await ensureWorkRoot();
       const snap = joinFsPath(workRoot, `undo-${Date.now()}-${workSeq++}.pdf`);
       await invoke("fs_copy", { from: path, to: snap });
-      // Verify the snapshot was created and has content.
-      const stat = await invoke<{ size: number }>("fs_stat", { path: snap });
-      if (stat.size === 0) {
-        throw new Error("Snapshot file is empty");
-      }
       return snap;
     } catch (e) {
       // Store error for debug display
